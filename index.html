@@ -179,9 +179,39 @@
 // ============================================================================
 const W = 160, H = 144, TILE = 16;
 const SAVE_KEY = "grave_odds_save_v1";
+const PATCH_SEEN_KEY = "grave_odds_patch_seen_v1";
 const DEBT_TOTAL = 10000000;
 const MAX_DAYS = 30;
 const START_MINUTE = 420; // 7:00 AM
+
+// ============================================================================
+// PATCH NOTES — add new versions to the TOP of this list
+// ============================================================================
+const PATCH_NOTES = [
+  {
+    version: "1.1",
+    title: "STORY PRESSURE",
+    notes: [
+      "The Collector now visits in person on Days 10, 20, and 27. Fall behind pace and he'll take a cut.",
+      "Random morning events: good luck, bad luck, and hard choices.",
+      "Meet Billy Doyle, \"The House\" \u2014 a legendary gambler in the casino. Challenge him head-to-head once a day.",
+      "Pace tracker in the Start menu shows if you're ahead or behind.",
+      "Blackjack now has a Split option.",
+      "Energy now drains from actions only, not from walking.",
+      "Fixed iPhone touch controls zooming the page.",
+      "Fixed home screen / web app icon."
+    ]
+  },
+  {
+    version: "1.0",
+    title: "GRAVE ODDS",
+    notes: [
+      "Launch: 30 days, $10 start, $10,000,000 debt.",
+      "Casino with 4 membership floors and 7 games: blackjack, slots, plinko, mines, craps, poker, and rocket.",
+      "Gas station shifts and scratchers, family happiness, day/night cycle, energy and sleep, and a skill tree on the home computer."
+    ]
+  }
+];
 
 const FLOORS = {
   1: {
@@ -285,34 +315,75 @@ function createDefaultState() {
     minute: START_MINUTE,
     cash: 10,
     debtPaid: 0,
+    extraDebt: 0,
     energy: 100,
     tiredWarned: false,
     happiness: 70,
     familyLeft: false,
     familyRequest: null,
     shiftsToday: 0,
+    lastWorkedDay: -99,
+    shiftsPayHalved: false,
     memberships: { 2: false, 3: false, 4: false },
     skills: {},
     dailyNetLoss: 0,
     milestones: { 25: false, 50: false, 75: false },
+    collectorVisits: { 10: false, 20: false, 27: false, 30: false },
+    energyCapPenaltyDays: 0,
+    eventHistory: [],
+    eventRecent: {},
+    activeEffects: {
+      luckToday: 0,
+      compGamesLeft: 0,
+      bannedGame: null,
+      noBedTonight: false,
+      freeBetToken: 0,
+      freeBetUsed: false
+    },
+    pendingLoans: [],
+    billy: {
+      met: false,
+      wins: 0,
+      challengeDay: 0,
+      luckyChip: false
+    },
     stats: { daysSurvived: 1, peakCash: 10, biggestWin: 0, gamesPlayed: 0, finalHappiness: 70 },
     player: { map: "home", x: 4, y: 5, dir: "down" },
     rocketHistory: [1.42, 2.85, 1.09, 4.20, 1.77, 1.24, 6.15, 2.03, 1.00, 3.31],
     cutsceneDone: false,
     patienceHalf: 0,
     settings: { muted: false, reduceFlash: false },
+    lastSeenPatchVersion: null,
     winResult: null // null | "win" | "lose"
   };
 }
 
 let state = createDefaultState();
 let displayCash = 10;
-let scene = "title"; // title, cutscene, overworld, startMenu, helpMenu, computer, cashier, elevator, workShift, scratcher, casinoGame, ending
+let scene = "title"; // title, cutscene, overworld, startMenu, helpMenu, patchNotes, eventLog, billyDuel, computer, cashier, elevator, workShift, scratcher, casinoGame, ending
 let fadeAlpha = 0, fadeDir = 0, fadeSpeed = 3.5, fadeMid = null;
 let flashTimer = 0, flashColor = "#ffffff", shakeTimer = 0, shakeMag = 0;
 let globalTime = 0;
 let lastSaveAt = 0;
 let pendingPhone = null; // queued Vance phone call text
+let pendingCollector = null; // queued collector visit day (10, 20, 27, 30)
+let pendingMorningQueue = null; // queued morning loan/event callbacks
+let activeCollectorDay = null; // currently playing collector visit cutscene (for B-skip)
+let activeCollectorFinish = null;
+const SEEN_KEY = "grave_odds_seen_v1";
+function getSeenCutscenes() {
+  try { return JSON.parse(localStorage.getItem(SEEN_KEY) || "{}"); } catch (e) { return {}; }
+}
+function markCutsceneSeen(id) {
+  try {
+    const s = getSeenCutscenes();
+    s[id] = true;
+    localStorage.setItem(SEEN_KEY, JSON.stringify(s));
+  } catch (e) {}
+}
+function hasSeenCutscene(id) {
+  return !!getSeenCutscenes()[id];
+}
 
 // DOM refs & crisp integer scaling
 const canvas = document.getElementById("game");
@@ -349,19 +420,48 @@ resizeCanvas();
 
 // Helpers for state & economy
 function skillLvl(id) { return state.skills[id] || 0; }
-function getDebtLeft() { return Math.max(0, DEBT_TOTAL - state.debtPaid); }
+function getDebtTotal() { return DEBT_TOTAL + Math.max(0, Math.round(state.extraDebt || 0)); }
+function getDebtLeft() { return Math.max(0, getDebtTotal() - state.debtPaid); }
+function getHighestUnlockedFloor() {
+  if (state.memberships[4]) return 4;
+  if (state.memberships[3]) return 3;
+  if (state.memberships[2]) return 2;
+  return 1;
+}
+function getPaceInfo() {
+  const total = getDebtTotal();
+  const paidPct = total > 0 ? clamp((state.debtPaid / total) * 100, 0, 100) : 100;
+  const elapsedDays = Math.max(0, (state.day - 1) + Math.max(0, state.minute - START_MINUTE) / 1440);
+  const elapsedPct = clamp((elapsedDays / MAX_DAYS) * 100, 0, 100);
+  const diff = paidPct - elapsedPct;
+  const daysLeft = Math.max(0, MAX_DAYS - state.day);
+  let status, color;
+  if (diff >= 5) { status = "AHEAD OF PACE"; color = "#187840"; }
+  else if (diff >= -10) { status = "ON PACE"; color = "#285098"; }
+  else if (diff >= -25) { status = "BEHIND PACE"; color = "#b86808"; }
+  else { status = "IN TROUBLE"; color = "#a82028"; }
+  return { paidPct, elapsedPct, diff, daysLeft, status, color };
+}
+function addEventLog(summary, choice) {
+  if (!Array.isArray(state.eventHistory)) state.eventHistory = [];
+  state.eventHistory.unshift({ day: state.day, summary, choice: choice || "" });
+  if (state.eventHistory.length > 40) state.eventHistory.length = 40;
+}
 function getMaxEnergy() {
   let max = 100 + skillLvl("stamina") * 20;
   if (state.familyLeft) max -= 30;
   else if (state.happiness >= 75) max += 10;
   else if (state.happiness < 30) max -= 20;
+  if (state.energyCapPenaltyDays > 0) max -= 10;
   return Math.max(30, max);
 }
 function getDrainMult() { return Math.max(0.4, 1 - skillLvl("pace") * 0.2); }
 function getLuckShift() {
   let l = (skillLvl("luck1") + skillLvl("luck2")) * 0.0015;
   if (!state.familyLeft && state.happiness < 30) l -= 0.005;
-  return Math.max(-0.005, Math.min(0.03, l));
+  if (state.activeEffects && state.activeEffects.luckToday) l += state.activeEffects.luckToday;
+  if (state.billy && state.billy.luckyChip) l += 0.01;
+  return Math.max(-0.005, Math.min(0.06, l));
 }
 function getPenthouseBonus() { return 0.05 + skillLvl("royalty") * 0.01; }
 function getMembershipPrice(fl) {
@@ -376,7 +476,9 @@ function getMaxShifts() { return skillLvl("overtime") ? 2 : 1; }
 function getShiftPay(hours) {
   const base = hours === 2 ? 25 : hours === 4 ? 50 : 100;
   const mult = 1 + skillLvl("wages") * 0.25;
-  return Math.min(200, Math.round(base * mult));
+  let pay = Math.min(200, Math.round(base * mult));
+  if (state.shiftsPayHalved) pay = Math.max(1, Math.round(pay * 0.5));
+  return pay;
 }
 function fmtMoney(n) {
   const neg = n < 0;
@@ -423,10 +525,25 @@ function loadGame() {
     state.memberships = Object.assign(def.memberships, d.memberships || {});
     state.skills = Object.assign({}, d.skills || {});
     state.milestones = Object.assign(def.milestones, d.milestones || {});
+    state.collectorVisits = Object.assign(def.collectorVisits, d.collectorVisits || {});
+    state.eventHistory = Array.isArray(d.eventHistory) ? d.eventHistory : [];
+    state.eventRecent = Object.assign({}, d.eventRecent || {});
+    state.activeEffects = Object.assign(def.activeEffects, d.activeEffects || {});
+    state.pendingLoans = Array.isArray(d.pendingLoans) ? d.pendingLoans : [];
+    state.billy = Object.assign(def.billy, d.billy || {});
     state.stats = Object.assign(def.stats, d.stats || {});
     state.player = Object.assign(def.player, d.player || {});
     state.settings = Object.assign(def.settings, d.settings || {});
     if (!Array.isArray(state.rocketHistory)) state.rocketHistory = def.rocketHistory;
+    // Sync last-seen patch version with standalone localStorage key
+    try {
+      const storedSeen = localStorage.getItem(PATCH_SEEN_KEY);
+      if (storedSeen && !state.lastSeenPatchVersion) state.lastSeenPatchVersion = storedSeen;
+      else if (state.lastSeenPatchVersion && !storedSeen) localStorage.setItem(PATCH_SEEN_KEY, state.lastSeenPatchVersion);
+    } catch (e) {}
+    pendingCollector = null;
+    activeCollectorDay = null;
+    activeCollectorFinish = null;
     displayCash = state.cash;
     return true;
   } catch (e) { return false; }
@@ -638,7 +755,7 @@ const FONT = {
   " ":[0,0,0,0,0,0], "!":[4,4,4,0,4,0], "\"":[10,10,0,0,0,0], "#":[10,15,10,15,10,0],
   "$":[6,12,6,3,6,0], "%":[9,2,4,9,0,0], "&":[4,10,4,10,5,0], "'":[4,4,0,0,0,0],
   "(":[2,4,4,4,2,0], ")":[8,4,4,4,8,0], "*":[0,10,4,10,0,0], "+":[0,4,14,4,0,0],
-  ",":[0,0,0,4,8,0], "-":[0,0,14,0,0,0], ".":[0,0,0,0,4,0], "/":[1,2,4,8,0,0],
+  ",":[0,0,0,4,8,0], "-":[0,0,14,0,0,0], "\u2014":[0,0,15,0,0,0], ".":[0,0,0,0,4,0], "/":[1,2,4,8,0,0],
   "0":[6,9,11,13,6,0], "1":[4,12,4,4,14,0], "2":[14,1,6,8,15,0], "3":[14,1,6,1,14,0],
   "4":[9,9,15,1,1,0], "5":[15,8,14,1,14,0], "6":[6,8,14,9,6,0], "7":[15,1,2,4,4,0],
   "8":[6,9,6,9,6,0], "9":[6,9,7,1,6,0], ":":[0,4,0,4,0,0], ";":[0,4,0,4,8,0],
@@ -987,11 +1104,68 @@ function drawSpriteRowFlip(rows, x, y, pal, flipX) {
   }
 }
 
+// Heavy-build sprite for Billy Doyle ("The House"): dark suit, broad shoulders, gold pinky ring (r)
+const BILLY_DOWN = [
+  "...oooooooooo...",
+  "..oahhhhhhhhao..",
+  ".oohhhhhhhhhhoo.",
+  ".oohsssssssshoo.",
+  ".oossessssessso.",
+  "..osssssssssso..",
+  ".ooocggwwggcooo.",
+  "occcccggggccccco",
+  "occccccggcccccco",
+  "ocssccccccccssco",
+  "orsrccccccccscco",
+  ".ooccccccccccoo.",
+  "..oppppppppppo..",
+  "..opppp..ppppo..",
+  "..obbbo..obbbo..",
+  "...ooo....ooo..."
+];
+const BILLY_UP = [
+  "...oooooooooo...",
+  "..oahhhhhhhhao..",
+  ".oohhhhhhhhhhoo.",
+  ".oohhhhhhhhhhoo.",
+  ".oohhhhhhhhhhoo.",
+  "..oooooooooooo..",
+  ".ooccccccccccoo.",
+  "occcccccccccccco",
+  "occcccccccccccco",
+  "ocssccccccccssco",
+  "orsrccccccccscco",
+  ".ooccccccccccoo.",
+  "..oppppppppppo..",
+  "..opppp..ppppo..",
+  "..obbbo..obbbo..",
+  "...ooo....ooo..."
+];
+const BILLY_LEFT = [
+  "...oooooooooo...",
+  "..oahhhhhhhhao..",
+  ".oohhhhhhhhhhoo.",
+  ".oohhhhsssssao..",
+  ".oohhhsessssso..",
+  "..oohhssssssso..",
+  "..oocggwwggco...",
+  "..occccggcccco..",
+  "..occccccsssro..",
+  "..occccccsssso..",
+  "..ooccccccccco..",
+  "..oppppppppppo..",
+  "..oppppppppppo..",
+  "..obbbbo.obbbo..",
+  "...oooo...ooo...",
+  "................"
+];
+
 function getCharPal(kind, floorNum) {
   if (kind === "player") return { o:"#141418", h:"#382418", s:"#f0c098", e:"#181820", c:"#2860b8", p:"#2c3448", b:"#382418", a:"#285098", g:"#e8d068" };
   if (kind === "elena")  return { o:"#181418", h:"#7a3820", s:"#f2c49e", e:"#181820", c:"#c85858", p:"#404868", b:"#4a2820", a:"#7a3820", g:"#f8e0c0" };
   if (kind === "toby")   return { o:"#181418", h:"#58381c", s:"#f4caa6", e:"#181820", c:"#e8b838", p:"#345898", b:"#382820", a:"#d84040", g:"#ffffff" };
   if (kind === "vance")  return { o:"#0c0c10", h:"#1c1c24", s:"#dfb490", e:"#0c0c10", c:"#242430", p:"#181820", b:"#0c0c10", a:"#181820", g:"#b82028" };
+  if (kind === "billy")  return { o:"#08080c", h:"#50505c", s:"#e4b68c", e:"#0c0c10", c:"#181820", p:"#101016", b:"#08080c", a:"#6e6e7c", g:"#c8a038", w:"#f4f4f0", r:"#ffe860" };
   if (kind === "rick")   return { o:"#141418", h:"#483020", s:"#e8b890", e:"#181820", c:"#288848", p:"#304058", b:"#282018", a:"#206838", g:"#f0f0e0" };
   if (kind === "hank")   return { o:"#141418", h:"#9898a0", s:"#e8ba94", e:"#181820", c:"#785838", p:"#384840", b:"#282018", a:"#604828", g:"#d8c098" };
   if (kind === "sunny")  return { o:"#141418", h:"#d8a038", s:"#f4cca8", e:"#181820", c:"#388898", p:"#483858", b:"#382820", a:"#d8a038", g:"#f8f0d8" };
@@ -1014,14 +1188,14 @@ function drawCharacter(x, y, kind, dir, stepFrame, floorNum) {
   let ry = Math.round(y);
   // Subtle GBC ground shadow
   ctx.fillStyle = "rgba(0,0,0,0.28)";
-  ctx.fillRect(rx + 3, ry + 13, 10, 3);
+  ctx.fillRect(rx + (kind === "billy" ? 2 : 3), ry + 13, kind === "billy" ? 12 : 10, 3);
   // Toby is shorter
   if (kind === "toby") ry += 2;
   const bob = (stepFrame === 1 || stepFrame === 2) ? -1 : 0;
-  let tpl = CHAR_DOWN, flip = false;
-  if (dir === "up") tpl = CHAR_UP;
-  else if (dir === "left") tpl = CHAR_LEFT;
-  else if (dir === "right") { tpl = CHAR_LEFT; flip = true; }
+  let tpl = kind === "billy" ? BILLY_DOWN : CHAR_DOWN, flip = false;
+  if (dir === "up") tpl = kind === "billy" ? BILLY_UP : CHAR_UP;
+  else if (dir === "left") tpl = kind === "billy" ? BILLY_LEFT : CHAR_LEFT;
+  else if (dir === "right") { tpl = kind === "billy" ? BILLY_LEFT : CHAR_LEFT; flip = true; }
   // Alternate leg stride pixels
   drawSpriteRowFlip(tpl, rx, ry + bob, pal, flip);
   if (stepFrame === 1) {
@@ -1673,13 +1847,19 @@ const NPCS = [
   { id: "cash3", map: "casino3", x: 1, y: 1, dir: "right", kind: "cashier", name: "REX", floor: 3 },
   { id: "pat3",  map: "casino3", x: 7, y: 3, dir: "right", kind: "patron", name: "NORA", floor: 3 },
   { id: "cash4", map: "casino4", x: 1, y: 1, dir: "right", kind: "cashier", name: "IRIS", floor: 4 },
-  { id: "pat4",  map: "casino4", x: 7, y: 5, dir: "right", kind: "patron", name: "DANTE", floor: 4 }
+  { id: "pat4",  map: "casino4", x: 7, y: 5, dir: "right", kind: "patron", name: "DANTE", floor: 4 },
+  // Billy Doyle ("The House") — appears only on highest unlocked floor
+  { id: "billy1", map: "casino1", x: 6, y: 5, dir: "down", kind: "billy", name: "BILLY", floor: 1 },
+  { id: "billy2", map: "casino2", x: 6, y: 4, dir: "down", kind: "billy", name: "BILLY", floor: 2 },
+  { id: "billy3", map: "casino3", x: 5, y: 4, dir: "down", kind: "billy", name: "BILLY", floor: 3 },
+  { id: "billy4", map: "casino4", x: 5, y: 4, dir: "down", kind: "billy", name: "BILLY", floor: 4 }
 ];
-// Add invisible NPC check for Vance during opening cutscene
+// Add invisible NPC check for Vance during opening & collector cutscenes
 let cutsceneVance = null;
 
 function npcVisible(n) {
   if ((n.id === "elena" || n.id === "toby") && state.familyLeft) return false;
+  if (n.kind === "billy") return n.floor === getHighestUnlockedFloor();
   return true;
 }
 function getTileAt(mapId, x, y) {
@@ -1865,8 +2045,16 @@ function warpTo(mapId, x, y, dir) {
 
 // NPC Rotating Dialogue based on Day & Debt Progress
 function getNpcLines(n) {
-  const pct = state.debtPaid / DEBT_TOTAL;
+  const pct = state.debtPaid / getDebtTotal();
   const happy = state.happiness;
+  const pace = getPaceInfo();
+  const paceLine = pace.status === "AHEAD OF PACE"
+    ? "Word is you're ahead of pace. Keep your head."
+    : pace.status === "ON PACE"
+    ? "You're right on pace. Don't blink now."
+    : pace.status === "BEHIND PACE"
+    ? "Running behind pace, kid. Clock doesn't stop."
+    : "People say you're in deep trouble with Vance.";
   if (n.id === "elena") {
     if (happy >= 75) return [
       { s: "ELENA", t: "We're with you, honey. You can beat this!" },
@@ -1889,6 +2077,7 @@ function getNpcLines(n) {
     ][state.day % 2];
   }
   if (n.id === "hank") {
+    if (state.day % 3 === 0) return { s: "HANK", t: paceLine };
     if (pct >= 0.75) return { s: "HANK", t: "The whole town is talking about your comeback!" };
     if (pct >= 0.25) return { s: "HANK", t: "Heard you're chipping away at Vance's tab. Nice." };
     return [
@@ -1897,15 +2086,16 @@ function getNpcLines(n) {
     ][state.day % 2];
   }
   if (n.id === "sunny") {
+    if (state.day % 3 === 1) return { s: "SUNNY", t: paceLine };
     return [
       { s: "SUNNY", t: "The Casino never closes. Good luck in there!" },
       { s: "SUNNY", t: "Home PC lets you learn skills and pay debt." }
     ][state.day % 2];
   }
-  if (n.id === "pat1") return { s: "ED", t: "Public floor tops out at $500. Save up for 2F!" };
-  if (n.id === "pat2") return { s: "BEA", t: "Mines pays fair odds... if you know when to stop." };
-  if (n.id === "pat3") return { s: "NORA", t: "Video Poker rewards smart holds. Check Jacks+." };
-  if (n.id === "pat4") return { s: "DANTE", t: "Penthouse bonus adds extra juice on every win!" };
+  if (n.id === "pat1") return state.day % 2 === 0 ? { s: "ED", t: paceLine } : { s: "ED", t: "Public floor tops out at $500. Save up for 2F!" };
+  if (n.id === "pat2") return state.day % 2 === 0 ? { s: "BEA", t: paceLine } : { s: "BEA", t: "Mines pays fair odds... if you know when to stop." };
+  if (n.id === "pat3") return state.day % 2 === 0 ? { s: "NORA", t: paceLine } : { s: "NORA", t: "Video Poker rewards smart holds. Check Jacks+." };
+  if (n.id === "pat4") return state.day % 2 === 0 ? { s: "DANTE", t: paceLine } : { s: "DANTE", t: "Penthouse bonus adds extra juice on every win!" };
   return { s: n.name, t: "Good luck today!" };
 }
 
@@ -1932,7 +2122,7 @@ function payDebt(amount) {
   state.cash -= amt;
   state.debtPaid += amt;
   sfx("cash");
-  const pct = (state.debtPaid / DEBT_TOTAL) * 100;
+  const pct = (state.debtPaid / getDebtTotal()) * 100;
   if (!state.milestones[25] && pct >= 25) { state.milestones[25] = true; queuePhoneCall(25); }
   if (!state.milestones[50] && pct >= 50) { state.milestones[50] = true; queuePhoneCall(50); }
   if (!state.milestones[75] && pct >= 75) { state.milestones[75] = true; queuePhoneCall(75); }
@@ -2077,6 +2267,15 @@ function advanceToNextDay(passedOut) {
   state.shiftsToday = 0;
   state.tiredWarned = false;
 
+  // Expire daily temporary effects & decrement multi-day energy cap penalty
+  const sleptOnCouch = !!(state.activeEffects && state.activeEffects.noBedTonight);
+  state.activeEffects.luckToday = 0;
+  state.activeEffects.bannedGame = null;
+  state.activeEffects.noBedTonight = false;
+  state.activeEffects.freeBetToken = 0;
+  state.activeEffects.freeBetUsed = false;
+  if (state.energyCapPenaltyDays > 0) state.energyCapPenaltyDays -= 1;
+
   // Daily family happiness update
   if (!state.familyLeft) {
     let decay = 3;
@@ -2087,7 +2286,7 @@ function advanceToNextDay(passedOut) {
     const bonus = skillLvl("warmth") ? 5 : 0;
     state.happiness = clamp(state.happiness - decay + bonus, 0, 100);
   }
-  state.energy = getMaxEnergy();
+  state.energy = sleptOnCouch ? Math.round(getMaxEnergy() * 0.8) : getMaxEnergy();
   state.stats.daysSurvived = state.day;
   generateDailyRequest();
 
@@ -2095,13 +2294,27 @@ function advanceToNextDay(passedOut) {
     state.player.map = "home";
     state.player.x = 2; state.player.y = 2; state.player.dir = "right";
     moveAnim.active = false;
-    msgs.unshift("Day " + state.day + " — 7:00 AM. Energy full!");
+    if (sleptOnCouch) msgs.unshift("Day " + state.day + " — Slept on couch (80% E).");
+    else msgs.unshift("Day " + state.day + " — 7:00 AM. Energy full!");
     saveGame();
-    say(msgs, () => {
+    const afterWake = () => {
       checkFamilyLeft(() => {
-        if (state.familyRequest && !state.familyRequest.handled) promptFamilyRequest();
+        resolveDueLoans(() => {
+          const isCollectorMorning = (state.day === 10 && !state.collectorVisits[10]) || (state.day === 20 && !state.collectorVisits[20]);
+          const afterStory = () => {
+            if (state.familyRequest && !state.familyRequest.handled) promptFamilyRequest();
+          };
+          if (isCollectorMorning) {
+            triggerCollectorVisit(state.day, afterStory);
+          } else if (state.day > 1 && Math.random() < 0.60) {
+            triggerMorningEvent(afterStory);
+          } else {
+            afterStory();
+          }
+        });
       });
-    });
+    };
+    say(msgs, afterWake);
   }, 2.8);
 }
 
@@ -2164,6 +2377,7 @@ function interact() {
     sfx("select");
     if (npc.id === "rick") { openWorkShift(); return; }
     if (npc.kind === "cashier") { openCashier(); return; }
+    if (npc.kind === "billy") { openBillyDoyle(); return; }
     if (npc.id === "elena" && state.familyRequest && !state.familyRequest.handled) { promptFamilyRequest(); return; }
     say(getNpcLines(npc));
     return;
@@ -2244,7 +2458,7 @@ function drawMapScene(mapId, camOverrideX, camOverrideY, hidePlayer) {
   for (const n of NPCS) {
     if (n.map === mapId && npcVisible(n)) actors.push({ y: n.y * TILE, draw: () => drawCharacter(n.x * TILE - camX, n.y * TILE - camY, n.kind, n.dir, 0, n.floor) });
   }
-  if (cutsceneVance && mapId === "home") {
+  if (cutsceneVance && (cutsceneVance.map ? cutsceneVance.map === mapId : mapId === "home")) {
     actors.push({ y: cutsceneVance.y * TILE, draw: () => drawCharacter(cutsceneVance.x * TILE - camX, cutsceneVance.y * TILE - camY, "vance", cutsceneVance.dir, 0, 1) });
   }
   if (!hidePlayer) {
@@ -2304,20 +2518,28 @@ function drawOverworldHUD() {
 
 // --- TITLE SCREEN ---
 let titleCursor = 0;
+function getTitleOptions() {
+  return hasSave() ? ["CONTINUE", "NEW GAME", "PATCH NOTES"] : ["NEW GAME", "PATCH NOTES"];
+}
 function updateTitle() {
-  const canCont = hasSave();
-  if (!canCont) titleCursor = 1;
-  if (canCont && (just.up || just.down)) { titleCursor = 1 - titleCursor; sfx("cursor"); }
+  const opts = getTitleOptions();
+  if (titleCursor >= opts.length) titleCursor = 0;
+  if (titleCursor < 0) titleCursor = opts.length - 1;
+  if (just.up) { titleCursor = (titleCursor - 1 + opts.length) % opts.length; sfx("cursor"); }
+  if (just.down) { titleCursor = (titleCursor + 1) % opts.length; sfx("cursor"); }
   if (just.a || just.start) {
     sfx("select");
-    if (canCont && titleCursor === 0) {
+    const picked = opts[titleCursor];
+    if (picked === "CONTINUE") {
       loadGame();
       startTransition(() => {
         if (state.winResult) scene = "ending";
         else scene = "overworld";
       }, 3.5);
-    } else {
+    } else if (picked === "NEW GAME") {
       startTransition(() => startOpeningCutscene(), 3.0);
+    } else if (picked === "PATCH NOTES") {
+      openPatchNotes("title");
     }
   }
 }
@@ -2344,19 +2566,23 @@ function drawTitle() {
   drawTextShadow("$10,000,000 IN 30 DAYS", 80, 60, "#f0e8c8", "#101018", "center");
 
   // Menu box
-  const canCont = hasSave();
-  drawBox(42, 76, 76, canCont ? 38 : 24);
-  if (canCont) {
-    if (titleCursor === 0) drawText("\u25B6", 48, 84, "#141418");
-    drawText("CONTINUE", 56, 84, "#141418");
-    if (titleCursor === 1) drawText("\u25B6", 48, 98, "#141418");
-    drawText("NEW GAME", 56, 98, "#141418");
-  } else {
-    drawText("\u25B6", 48, 85, "#141418");
-    drawText("NEW GAME", 56, 85, "#141418");
+  const opts = getTitleOptions();
+  const boxX = 36, boxW = 88;
+  const rowH = 13;
+  const boxH = opts.length * rowH + 10;
+  const boxY = opts.length === 3 ? 72 : 76;
+  drawBox(boxX, boxY, boxW, boxH);
+  for (let i = 0; i < opts.length; i++) {
+    const ry = boxY + 8 + i * rowH;
+    if (titleCursor === i) drawText("\u25B6", boxX + 6, ry, "#141418");
+    drawText(opts[i], boxX + 14, ry, "#141418");
+    if (opts[i] === "PATCH NOTES" && hasUnseenPatchNotes()) {
+      const col = Math.floor(globalTime * 4) % 2 === 0 ? "#ffe868" : "#ff8060";
+      drawTextShadow("NEW!", boxX + boxW + 3, ry, col, "#281018");
+    }
   }
   if (Math.floor(globalTime * 2) % 2 === 0) {
-    drawTextShadow("Z / ENTER TO START", 80, 126, "#f8e898", "#101018", "center");
+    drawTextShadow("Z / ENTER TO START", 80, 128, "#f8e898", "#101018", "center");
   }
 }
 
@@ -2370,6 +2596,8 @@ function openStartMenu() {
 function getStartItems() {
   return [
     "RESUME",
+    "EVENTS",
+    "PATCH NOTES",
     "SAVE",
     "HELP",
     "MUTE:" + (state.settings.muted ? "ON" : "OFF"),
@@ -2383,51 +2611,83 @@ function updateStartMenu() {
   if (just.b || just.start) { sfx("back"); scene = "overworld"; return; }
   if (just.a) {
     sfx("select");
-    if (startCursor === 0) scene = "overworld";
-    else if (startCursor === 1) {
+    const picked = items[startCursor];
+    if (picked === "RESUME") scene = "overworld";
+    else if (picked === "EVENTS") openEventLog();
+    else if (picked === "PATCH NOTES") openPatchNotes("startMenu");
+    else if (picked === "SAVE") {
       saveGame(); scene = "overworld"; say("Game saved!");
-    } else if (startCursor === 2) {
+    } else if (picked === "HELP") {
       helpPage = 0; helpReturn = "startMenu"; scene = "helpMenu";
-    } else if (startCursor === 3) {
+    } else if (picked.startsWith("MUTE:")) {
       state.settings.muted = !state.settings.muted; syncMute(); saveGame();
-    } else if (startCursor === 4) {
+    } else if (picked === "TITLE") {
       saveGame();
       startTransition(() => { scene = "title"; }, 3.5);
     }
   }
 }
+function getActiveEffectTags() {
+  const tags = [];
+  const ef = state.activeEffects || {};
+  if (ef.luckToday > 0) tags.push("LUCK+" + (ef.luckToday * 100).toFixed(1) + "% (1D)");
+  if (ef.compGamesLeft > 0) tags.push("COMP:" + ef.compGamesLeft + "G");
+  if (ef.bannedGame) tags.push("BAN:" + GAME_META[ef.bannedGame].label.slice(0,4) + "(1D)");
+  if (ef.noBedTonight) tags.push("COUCH(1N)");
+  if (state.energyCapPenaltyDays > 0) tags.push("E-10(" + state.energyCapPenaltyDays + "D)");
+  if (ef.freeBetToken > 0 && !ef.freeBetUsed) tags.push("TOK:$5K(1D)");
+  if (state.shiftsPayHalved) tags.push("PAY/2(RUN)");
+  if (state.billy && state.billy.luckyChip) tags.push("CHIP+1%");
+  return tags;
+}
 function drawStartMenu() {
   drawMapScene(state.player.map);
   drawOverworldHUD();
-  // Left status summary
-  drawBox(3, 18, 92, 114);
-  drawText("DAY " + state.day + "/" + MAX_DAYS, 8, 24, "#284898");
-  drawText(fmtTime(state.minute), 88, 24, "#141418", "right");
-  drawText("CASH:", 8, 35, "#505060");
-  drawText(fmtCompact(state.cash), 8, 43, "#187840");
-  drawText("DEBT LEFT:", 8, 54, "#505060");
-  drawText(fmtCompact(getDebtLeft()), 8, 62, "#a82028");
-  drawText("ENERGY:", 8, 73, "#505060");
-  drawText(Math.ceil(state.energy) + "/" + getMaxEnergy(), 88, 73, "#141418", "right");
-  drawText("FAMILY:", 8, 84, "#505060");
+  const pace = getPaceInfo();
+  // Left status summary with Pace Tracker & Active Effects
+  drawBox(3, 16, 85, 124);
+  drawText("D" + state.day + "/" + MAX_DAYS, 8, 22, "#284898");
+  drawText(fmtTime(state.minute), 83, 22, "#141418", "right");
+  drawText("CASH:", 8, 31, "#505060");
+  drawText(fmtCompact(state.cash), 83, 31, "#187840", "right");
+  drawText("DEBT:", 8, 40, "#505060");
+  drawText(fmtCompact(getDebtLeft()), 83, 40, "#a82028", "right");
+  drawText("E" + Math.ceil(state.energy) + "/" + getMaxEnergy(), 8, 49, "#141418");
   const fTxt = state.familyLeft ? "GONE" : Math.round(state.happiness) + "%";
-  drawText(fTxt, 88, 84, state.familyLeft ? "#a82028" : (state.happiness >= 75 ? "#187840" : state.happiness < 30 ? "#c83838" : "#141418"), "right");
-  drawText("PASSES:", 8, 96, "#505060");
+  drawText("F:" + fTxt, 83, 49, state.familyLeft ? "#a82028" : (state.happiness >= 75 ? "#187840" : state.happiness < 30 ? "#c83838" : "#141418"), "right");
   let ps = "1F";
   if (state.memberships[2]) ps += " 2F";
   if (state.memberships[3]) ps += " 3F";
   if (state.memberships[4]) ps += " 4F";
-  drawText(ps, 8, 105, "#986810");
-  const pct = Math.floor((state.debtPaid / DEBT_TOTAL) * 100);
-  drawBar(8, 116, 80, 6, pct / 100, "#28a858", "#d0d0d8");
-  drawText(pct + "%", 48, 123, "#505060", "center");
+  drawText("FL:" + ps, 8, 58, "#986810");
+  drawText(pace.daysLeft === 0 ? "LAST" : pace.daysLeft + "DL", 83, 58, "#505060", "right");
+
+  // Debt bar + Pace status
+  const pct = Math.floor(pace.paidPct);
+  drawBar(8, 67, 75, 5, pace.paidPct / 100, "#28a858", "#d0d0d8");
+  drawText(pct + "% PAID", 8, 74, "#505060");
+  drawText(pace.status, 8, 82, pace.color);
+
+  // Active temporary / permanent effects
+  ctx.fillStyle = "#c8c8d0";
+  ctx.fillRect(8, 91, 75, 1);
+  const tags = getActiveEffectTags();
+  if (tags.length === 0) {
+    drawText("NO FX ACTIVE", 8, 95, "#808090");
+  } else {
+    for (let i = 0; i < Math.min(tags.length, 4); i++) {
+      drawText(tags[i], 8, 94 + i * 9, tags[i].startsWith("BAN") || tags[i].startsWith("E-") || tags[i].startsWith("COUCH") ? "#a82028" : "#186848");
+    }
+    if (tags.length > 4) drawText("+" + (tags.length - 4) + " MORE", 8, 130, "#505060");
+  }
 
   // Right Pokemon-style menu
   const items = getStartItems();
-  drawBox(97, 18, 60, 74);
+  drawBox(89, 16, 68, items.length * 11 + 10);
   for (let i = 0; i < items.length; i++) {
-    if (i === startCursor) drawText("\u25B6", 102, 26 + i * 13, "#141418");
-    drawText(items[i], 110, 26 + i * 13, "#141418");
+    const ry = 23 + i * 11;
+    if (i === startCursor) drawText("\u25B6", 93, ry, "#141418");
+    drawText(items[i], 100, ry, "#141418");
   }
 }
 
@@ -2614,8 +2874,8 @@ function drawComputer() {
     drawText("DEBT PAYMENT", 80, 38, "#982838", "center");
     drawText("OWED: " + fmtMoney(getDebtLeft()), 12, 54, "#a82028");
     drawText("PAID: " + fmtMoney(state.debtPaid), 12, 66, "#187840");
-    drawBar(12, 78, W - 24, 10, state.debtPaid / DEBT_TOTAL, "#28a858", "#b8c8b8");
-    drawText(Math.floor((state.debtPaid / DEBT_TOTAL) * 100) + "% CLEARED", 80, 92, "#141418", "center");
+    drawBar(12, 78, W - 24, 10, state.debtPaid / getDebtTotal(), "#28a858", "#b8c8b8");
+    drawText(Math.floor((state.debtPaid / getDebtTotal()) * 100) + "% CLEARED", 80, 92, "#141418", "center");
     drawBox(36, 106, 88, 18, "#186848", "#101818", "#50a878");
     drawText("A: PAY DEBT", 80, 112, "#f8f8f0", "center");
     drawText("LR/START:TAB B:EXIT", 80, 129, "#405848", "center");
@@ -2625,11 +2885,12 @@ function drawComputer() {
     drawText("DRAIN RATE: " + Math.round(getDrainMult()*100) + "%", 12, 58, "#141418");
     const lk = getLuckShift() * 100;
     drawText("LUCK SHIFT: " + (lk>=0?"+":"") + lk.toFixed(2) + "%", 12, 68, lk>=0?"#187840":"#a82028");
-    drawText("SHIFT PAY:  $" + getShiftPay(8) + "/8H", 12, 78, "#141418");
+    drawText("SHIFT PAY:  $" + getShiftPay(8) + "/8H" + (state.shiftsPayHalved ? " *" : ""), 12, 78, state.shiftsPayHalved ? "#a82028" : "#141418");
     drawText("SHIFTS/DAY: " + getMaxShifts(), 12, 88, "#141418");
     drawText("PH BONUS:   +" + Math.round(getPenthouseBonus()*100) + "%", 12, 98, "#986810");
     drawText("HAPPINESS:  " + (state.familyLeft ? "LEFT" : Math.round(state.happiness)+"%"), 12, 108, "#141418");
-    drawText("REBATE:     " + (skillLvl("rebate") ? "2%" : "0%"), 12, 118, "#141418");
+    const chipTxt = state.billy && state.billy.luckyChip ? "CHIP:+1%L" : ("BILLY:" + (state.billy ? state.billy.wins : 0) + "/3");
+    drawText("REB:" + (skillLvl("rebate") ? "2%" : "0%") + " " + chipTxt, 12, 118, state.billy && state.billy.luckyChip ? "#986810" : "#141418");
     drawText("LR/START:TAB B:EXIT", 80, 129, "#405848", "center");
   }
 }
@@ -2734,6 +2995,7 @@ function updateWorkShift(dt) {
     state.cash += pay;
     if (state.cash > state.stats.peakCash) state.stats.peakCash = state.cash;
     state.shiftsToday += 1;
+    state.lastWorkedDay = state.day;
     state.minute += hours * 60;
     sfx("cash");
     saveGame();
@@ -2918,23 +3180,60 @@ function nCr(n, r) {
 }
 
 function openCasinoGame(type, floor) {
-  if (!hasEnergy(GAME_META[type].energy)) {
+  if (state.activeEffects && state.activeEffects.bannedGame === type) {
+    sfx("bump");
+    say("Management banned you from " + GAME_META[type].label + " today.");
+    return;
+  }
+  const hasComp = state.activeEffects && state.activeEffects.compGamesLeft > 0;
+  if (!hasComp && !hasEnergy(GAME_META[type].energy)) {
     blockExhausted();
     return;
   }
-  const lim = getBetLimits(floor);
-  const startBet = clamp(lim.min, lim.min, Math.min(lim.max, Math.max(lim.min, Math.floor(state.cash))));
-  cg = {
-    type, floor, lim,
-    phase: "bet", // bet | confirm | play | done
-    bet: startBet,
-    holdAcc: 0,
-    msg: "",
-    lastNet: 0,
-    lastPay: 0,
-    data: {}
+  const beginOpen = () => {
+    const lim = getBetLimits(floor);
+    const startBet = clamp(lim.min, lim.min, Math.min(lim.max, Math.max(lim.min, Math.floor(state.cash))));
+    cg = {
+      type, floor, lim,
+      phase: "bet", // bet | confirm | play | done
+      bet: startBet,
+      holdAcc: 0,
+      msg: "",
+      lastNet: 0,
+      lastPay: 0,
+      data: {}
+    };
+    scene = "casinoGame";
   };
-  scene = "casinoGame";
+  if (state.activeEffects && state.activeEffects.freeBetToken > 0 && !state.activeEffects.freeBetUsed) {
+    askChoice("BOOKIE $5K?", [
+      { label: "USE $5K TOKEN", cb: () => {
+        state.activeEffects.freeBetUsed = true;
+        state.activeEffects.freeBetToken = 0;
+        const winChance = clamp(0.49 + getLuckShift(), 0.35, 0.70);
+        if (Math.random() < winChance) {
+          const prize = 5000;
+          state.cash += prize;
+          if (state.cash > state.stats.peakCash) state.stats.peakCash = state.cash;
+          if (prize > state.stats.biggestWin) state.stats.biggestWin = prize;
+          state.stats.gamesPlayed += 1;
+          sfx("bigWin"); triggerFlash("#ffe870", 0.3);
+          addEventLog("Bookie $5K token", "WON +$5,000");
+          saveGame();
+          say("Token hit! You pocket $5,000 cash!", beginOpen);
+        } else {
+          state.stats.gamesPlayed += 1;
+          sfx("lose");
+          addEventLog("Bookie $5K token", "LOST ($0 out)");
+          saveGame();
+          say("Token busted. At least it wasn't your cash.", beginOpen);
+        }
+      }},
+      { label: "PLAY NORMAL", cb: beginOpen }
+    ], beginOpen);
+    return;
+  }
+  beginOpen();
 }
 
 function betStepFor(val, big) {
@@ -3016,6 +3315,11 @@ function finishGame(payout, msg) {
   cg.lastNet = realPay - cg.bet;
   cg.msg = msg;
   cg.phase = "done";
+  if (state.activeEffects && state.activeEffects.compGamesLeft > 0) {
+    state.activeEffects.compGamesLeft -= 1;
+    saveGame();
+    return;
+  }
   const passed = spendEnergy(GAME_META[cg.type].energy);
   if (passed) cg = null;
 }
@@ -3026,7 +3330,8 @@ function deductBet() {
 }
 
 function startCasinoGameRound() {
-  if (!hasEnergy(GAME_META[cg.type].energy)) { cg = null; blockExhausted(); return; }
+  const hasComp = state.activeEffects && state.activeEffects.compGamesLeft > 0;
+  if (!hasComp && !hasEnergy(GAME_META[cg.type].energy)) { cg = null; blockExhausted(); return; }
   if (state.cash < cg.bet) { sfx("bump"); cg.phase = "bet"; return; }
   deductBet();
   const t = cg.type;
@@ -3057,7 +3362,8 @@ function updateCasinoGame(dt) {
   if (cg.phase === "done") {
     if (just.b) { sfx("back"); cg = null; scene = "overworld"; }
     else if (just.a) {
-      if (!hasEnergy(GAME_META[cg.type].energy)) { cg = null; blockExhausted(); return; }
+      const hasComp = state.activeEffects && state.activeEffects.compGamesLeft > 0;
+      if (!hasComp && !hasEnergy(GAME_META[cg.type].energy)) { cg = null; blockExhausted(); return; }
       cg.phase = "bet"; cg.msg = "";
       if (cg.type === "blackjack" && cg.data && cg.data.baseBet) cg.bet = cg.data.baseBet;
       cg.bet = clamp(cg.bet, cg.lim.min, Math.max(cg.lim.min, Math.min(cg.lim.max, Math.floor(state.cash))));
@@ -3844,16 +4150,940 @@ function rocketDraw() {
 }
 
 // ============================================================================
+// 8.9 EXPANSION: COLLECTOR VISITS, MORNING EVENTS, BILLY DOYLE & EVENT LOG
+// ============================================================================
+
+// --- COLLECTOR VISITS (Days 10, 20, 27 @ 8PM, 30 @ 11PM) ---
+function placeVanceNearPlayer() {
+  const mapId = state.player.map;
+  if (mapId === "home" && state.player.x === 2 && state.player.y === 2) {
+    return { map: "home", x: 4, y: 2, dir: "left", kind: "vance" };
+  }
+  const cands = [[1,0],[-1,0],[0,1],[0,-1],[2,0],[-2,0],[0,2],[0,-2],[1,1],[-1,1]];
+  for (const [dx, dy] of cands) {
+    const nx = state.player.x + dx, ny = state.player.y + dy;
+    if (!isBlocked(mapId, nx, ny, false)) {
+      const dir = dx > 0 ? "left" : dx < 0 ? "right" : dy > 0 ? "up" : "down";
+      return { map: mapId, x: nx, y: ny, dir, kind: "vance" };
+    }
+  }
+  return { map: mapId, x: state.player.x, y: Math.max(1, state.player.y - 1), dir: "down", kind: "vance" };
+}
+
+function triggerCollectorVisit(dayNum, afterCb) {
+  if (state.collectorVisits[dayNum]) { if (afterCb) afterCb(); return; }
+  const debtLeft = getDebtLeft();
+  const daysLeft = Math.max(0, MAX_DAYS - state.day);
+  const total = getDebtTotal();
+  const paid = state.debtPaid;
+  let lines = [];
+  let penaltyFn = null;
+  let summary = "Collector Day " + dayNum;
+  let outcome = "WARNING";
+
+  if (dayNum === 10) {
+    const ok = paid >= total * 0.10;
+    if (ok) {
+      lines = [
+        { s: "VANCE", t: "Ten days in. " + fmtMoney(debtLeft) + " left, " + daysLeft + " days to go." },
+        { s: "VANCE", t: "You crossed ten percent. Cold progress is still progress." },
+        { s: "VANCE", t: "Keep the envelope full. I'll be back on Day 20." }
+      ];
+      outcome = "SATISFIED";
+    } else {
+      const take = Math.floor(Math.max(0, state.cash) * 0.15);
+      lines = [
+        { s: "VANCE", t: "Ten days gone. " + fmtMoney(debtLeft) + " left, " + daysLeft + " days left." },
+        { s: "VANCE", t: "Not even ten percent paid? That insults my patience." },
+        { s: "VANCE", t: "I'm taking " + fmtMoney(take) + " as good faith. Applied to the tab." },
+        { s: "VANCE", t: "Don't make me leave another mark on Day 20." }
+      ];
+      outcome = "-" + fmtCompact(take) + " H-10";
+      penaltyFn = () => {
+        const amt = Math.min(Math.floor(Math.max(0, state.cash) * 0.15), getDebtLeft());
+        state.cash -= amt;
+        state.debtPaid += amt;
+        if (!state.familyLeft) state.happiness = Math.max(0, state.happiness - 10);
+      };
+    }
+  } else if (dayNum === 20) {
+    const ok = paid >= total * 0.40;
+    if (ok) {
+      lines = [
+        { s: "VANCE", t: "Day 20. " + fmtMoney(debtLeft) + " remains. " + daysLeft + " days left." },
+        { s: "VANCE", t: "Forty percent cleared. Fine. You're still breathing free air." },
+        { s: "VANCE", t: "Slip now, and the final ten days will feel very short." }
+      ];
+      outcome = "PASSED";
+    } else {
+      const take = Math.floor(Math.max(0, state.cash) * 0.25);
+      lines = [
+        { s: "VANCE", t: "Twenty days burned. " + fmtMoney(debtLeft) + " left. " + daysLeft + " days." },
+        { s: "VANCE", t: "Under forty percent? You're begging to lose everything." },
+        { s: "VANCE", t: "I'm taking " + fmtMoney(take) + " now toward the debt." },
+        { s: "INFO",  t: "You're not sleeping well. Max energy -10 for 3 days." }
+      ];
+      outcome = "-" + fmtCompact(take) + " H-15 E-10";
+      penaltyFn = () => {
+        const amt = Math.min(Math.floor(Math.max(0, state.cash) * 0.25), getDebtLeft());
+        state.cash -= amt;
+        state.debtPaid += amt;
+        if (!state.familyLeft) state.happiness = Math.max(0, state.happiness - 15);
+        state.energyCapPenaltyDays = 3;
+        state.energy = Math.min(state.energy, getMaxEnergy());
+      };
+    }
+  } else if (dayNum === 27) {
+    lines = [
+      { s: "VANCE", t: "Quiet evening. Thought I'd remind you myself." },
+      { s: "VANCE", t: fmtMoney(debtLeft) + " left on the books. " + daysLeft + " days left." },
+      { s: "VANCE", t: "At midnight on Day 30, I come to settle. No extensions." }
+    ];
+    outcome = "FINAL WARN";
+  } else {
+    lines = [
+      { s: "VANCE", t: "Eleven PM, Day 30. One hour left on the clock." },
+      { s: "VANCE", t: fmtMoney(debtLeft) + " left. " + daysLeft + " days left — midnight is coming." },
+      { s: "VANCE", t: "Pay every last dollar before twelve, or everything is mine." }
+    ];
+    outcome = "1HR LEFT";
+  }
+
+  let applied = false;
+  const finish = () => {
+    if (applied) return;
+    applied = true;
+    state.collectorVisits[dayNum] = true;
+    markCutsceneSeen("col" + dayNum);
+    if (penaltyFn) penaltyFn();
+    addEventLog(summary, outcome);
+    cutsceneVance = null;
+    activeCollectorDay = null;
+    activeCollectorFinish = null;
+    scene = "overworld";
+    saveGame();
+    const afterCheck = () => {
+      if (getDebtLeft() <= 0) {
+        state.winResult = "win";
+        state.stats.daysSurvived = state.day;
+        state.stats.finalHappiness = Math.round(state.happiness);
+        saveGame();
+        startTransition(() => { scene = "ending"; pendingPhone = null; }, 2.5);
+        return;
+      }
+      if (afterCb) afterCb();
+    };
+    checkFamilyLeft(afterCheck);
+  };
+
+  sfx("phone");
+  cutsceneVance = placeVanceNearPlayer();
+  activeCollectorDay = dayNum;
+  activeCollectorFinish = finish;
+  scene = "cutscene";
+  say(lines, finish);
+}
+
+// --- RANDOM MORNING EVENTS (20 gritty events, 60% chance, no repeat in 5 days) ---
+function scaledCost(base, pctOfCash, minV, maxV) {
+  const dayScale = 1 + (state.day - 1) * 0.14;
+  const cashPart = Math.max(0, state.cash) * pctOfCash;
+  const raw = Math.round((Math.max(base * dayScale, cashPart)) / 10) * 10;
+  return clamp(raw, minV, maxV);
+}
+function scaledGain(base, pctOfCash, minV, maxV) {
+  const dayScale = 1 + (state.day - 1) * 0.12;
+  const raw = Math.round((base * dayScale + Math.max(0, state.cash) * pctOfCash) / 10) * 10;
+  return clamp(raw, minV, maxV);
+}
+function addDebtExtra(amt) {
+  const added = Math.max(1, Math.round(amt * 1.1));
+  state.extraDebt = (state.extraDebt || 0) + added;
+  return added;
+}
+function makeCashOrDebtOptions(cost, payLabel, onPaid, altLabel, onAlt) {
+  const opts = [];
+  if (state.cash >= cost) {
+    opts.push({ label: payLabel + " " + fmtCompact(cost), cb: () => {
+      state.cash -= cost;
+      sfx("cash");
+      if (onPaid) onPaid("PAID");
+    }});
+  }
+  const debtAdd = Math.round(cost * 1.1);
+  opts.push({ label: "DEBT +" + fmtCompact(debtAdd), cb: () => {
+    addDebtExtra(cost);
+    sfx("lose");
+    if (onPaid) onPaid("DEBT+" + fmtCompact(debtAdd));
+  }});
+  if (altLabel) {
+    opts.push({ label: altLabel, cb: () => { if (onAlt) onAlt(); } });
+  }
+  return opts;
+}
+
+const MORNING_EVENTS = [
+  // GOOD (6)
+  { id: "wallet", run: (done) => {
+    const amt = scaledGain(200, 0.04, 200, 2000);
+    say({ s: "MORNING", t: "Found a thick wallet by the curb. " + fmtMoney(amt) + " inside, no ID on top." }, () => {
+      askChoice("WALLET", [
+        { label: "KEEP " + fmtCompact(amt), cb: () => {
+          state.cash += amt; if (state.cash > state.stats.peakCash) state.stats.peakCash = state.cash;
+          sfx("cash"); addEventLog("Found wallet", "KEPT " + fmtCompact(amt)); saveGame();
+          say("You pocket " + fmtMoney(amt) + ". Nobody saw.", done);
+        }},
+        { label: "RETURN (H+10)", cb: () => {
+          if (!state.familyLeft) state.happiness = Math.min(100, state.happiness + 10);
+          sfx("win"); addEventLog("Found wallet", "RETURNED H+10"); saveGame();
+          say("You turned it in. Feels clean. Happiness +10.", done);
+        }}
+      ]);
+    });
+  }},
+  { id: "comp_night", run: (done) => {
+    state.activeEffects.compGamesLeft = (state.activeEffects.compGamesLeft || 0) + 5;
+    sfx("win"); addEventLog("Casino comp night", "5 FREE-E GAMES"); saveGame();
+    say({ s: "CASINO", t: "A comp card slipped under your door. Next 5 games cost 0 energy!" }, done);
+  }},
+  { id: "family_bonus", cond: () => !state.familyLeft, run: (done) => {
+    const amt = scaledGain(100, 0.02, 100, 1000);
+    state.cash += amt; if (state.cash > state.stats.peakCash) state.stats.peakCash = state.cash;
+    state.happiness = Math.min(100, state.happiness + 10);
+    sfx("win"); addEventLog("Family bonus", "+" + fmtCompact(amt) + " H+10"); saveGame();
+    say({ s: "ELENA", t: "Got a small bonus at work! +" + fmtMoney(amt) + " and Happiness +10." }, done);
+  }},
+  { id: "gas_tip", cond: () => (state.day - (state.lastWorkedDay || -99)) <= 2, run: (done) => {
+    const amt = scaledGain(150, 0.03, 150, 1500);
+    state.cash += amt; if (state.cash > state.stats.peakCash) state.stats.peakCash = state.cash;
+    sfx("cash"); addEventLog("Station regular tip", "+" + fmtCompact(amt)); saveGame();
+    say({ s: "RICK", t: "A regular left you a heavy tip envelope: " + fmtMoney(amt) + "!" }, done);
+  }},
+  { id: "lucky_scratcher", run: (done) => {
+    const t = SCRATCHER_TIERS[2]; // $20 ticket
+    const roll = Math.random();
+    let acc = 0, win = null;
+    for (const row of t.table) {
+      acc += Math.min(0.95, row.p * (1 + getLuckShift()));
+      if (roll < acc) { win = row; break; }
+    }
+    const pay = win ? t.price * win.mult : 0;
+    if (pay > 0) {
+      state.cash += pay; if (state.cash > state.stats.peakCash) state.stats.peakCash = state.cash;
+      sfx("win"); addEventLog("Pocket $20 ticket", "WON " + fmtCompact(pay)); saveGame();
+      say({ s: "LUCKY!", t: "Found a $20 scratcher in your coat! Scratched it: +" + fmtMoney(pay) + "!" }, done);
+    } else {
+      addEventLog("Pocket $20 ticket", "NO MATCH"); saveGame();
+      say({ s: "MORNING", t: "Found a $20 scratcher in your coat... three mismatches. Worth a shot." }, done);
+    }
+  }},
+  { id: "found_chip", run: (done) => {
+    const amt = scaledGain(250, 0.03, 250, 2500);
+    say({ s: "MORNING", t: "A stray casino chip glints by the drain. Worth " + fmtMoney(amt) + "." }, () => {
+      askChoice("STRAY CHIP", [
+        { label: "CASH " + fmtCompact(amt), cb: () => {
+          state.cash += amt; if (state.cash > state.stats.peakCash) state.stats.peakCash = state.cash;
+          sfx("cash"); addEventLog("Stray casino chip", "CASHED " + fmtCompact(amt)); saveGame();
+          say("Cashed the chip for " + fmtMoney(amt) + ".", done);
+        }},
+        { label: "TIP JAR (H+6)", cb: () => {
+          if (!state.familyLeft) state.happiness = Math.min(100, state.happiness + 6);
+          sfx("win"); addEventLog("Stray casino chip", "DONATED H+6"); saveGame();
+          say("Gave it away. Good karma. Happiness +6.", done);
+        }}
+      ]);
+    });
+  }},
+  // BAD (7)
+  { id: "car_broke", run: (done) => {
+    const cost = scaledCost(150, 0.08, 150, 2500);
+    say({ s: "MORNING", t: "Car won't turn over. Starter's dead. Repair is " + fmtMoney(cost) + "." }, () => {
+      askChoice("CAR BROKE", makeCashOrDebtOptions(cost, "PAY", (how) => {
+        addEventLog("Car broke down", how); saveGame();
+        say("Mechanic fixed it (" + how + ").", done);
+      }, "WALK (-20E)", () => {
+        state.energy = Math.max(1, state.energy - 20);
+        addEventLog("Car broke down", "WALKED -20E"); saveGame();
+        say("You walk everywhere today. Energy -20.", done);
+      }));
+    });
+  }},
+  { id: "fridge_died", run: (done) => {
+    const cost = scaledCost(200, 0.06, 200, 3000);
+    say({ s: "MORNING", t: "The fridge hummed its last note. Food spoiled. Replace for " + fmtMoney(cost) + "." }, () => {
+      askChoice("FRIDGE DIED", makeCashOrDebtOptions(cost, "PAY", (how) => {
+        addEventLog("Fridge died", how); saveGame();
+        say("Stocked a cheap fridge (" + how + ").", done);
+      }, "SKIP (H-12)", () => {
+        if (!state.familyLeft) state.happiness = Math.max(0, state.happiness - 12);
+        sfx("lose"); addEventLog("Fridge died", "SKIPPED H-12"); saveGame();
+        say("Eating canned beans tonight. Happiness -12.", () => checkFamilyLeft(done));
+      }));
+    });
+  }},
+  { id: "banned_game", run: (done) => {
+    const fl = getHighestUnlockedFloor();
+    const games = FLOORS[fl].games;
+    const g = games[Math.floor(Math.random() * games.length)];
+    state.activeEffects.bannedGame = g;
+    sfx("lose"); addEventLog("Casino game ban", GAME_META[g].label + " (1D)"); saveGame();
+    say({ s: "CASINO", t: "Pit boss flagged your card. No " + GAME_META[g].label + " for you today." }, done);
+  }},
+  { id: "bad_sleep", run: (done) => {
+    state.energy = Math.max(1, Math.round(getMaxEnergy() * 0.7));
+    sfx("lose"); addEventLog("Bad sleep", "70% ENERGY"); saveGame();
+    say({ s: "MORNING", t: "Sirens all night. You wake up wrecked at 70% energy." }, done);
+  }},
+  { id: "pipe_burst", run: (done) => {
+    const cost = scaledCost(250, 0.08, 250, 3500);
+    say({ s: "MORNING", t: "Pipe burst under the sink! Plumber wants " + fmtMoney(cost) + "." }, () => {
+      askChoice("PIPE BURST", makeCashOrDebtOptions(cost, "PAY", (how) => {
+        addEventLog("Pipe burst", how); saveGame();
+        say("Pipe patched (" + how + ").", done);
+      }, "COUCH (H-8)", () => {
+        if (!state.familyLeft) state.happiness = Math.max(0, state.happiness - 8);
+        state.activeEffects.noBedTonight = true;
+        sfx("lose"); addEventLog("Pipe burst", "COUCH 80% H-8"); saveGame();
+        say("Bedroom's soaked. Couch tonight (80% energy refill). Happiness -8.", () => checkFamilyLeft(done));
+      }));
+    });
+  }},
+  { id: "parking_ticket", run: (done) => {
+    const cost = scaledCost(100, 0.04, 100, 1500);
+    say({ s: "MORNING", t: "Orange ticket on the windshield. Street sweeping fine: " + fmtMoney(cost) + "." }, () => {
+      askChoice("TICKET", makeCashOrDebtOptions(cost, "PAY", (how) => {
+        addEventLog("Parking ticket", how); saveGame();
+        say("Fine handled (" + how + ").", done);
+      }));
+    });
+  }},
+  { id: "power_surge", run: (done) => {
+    const cost = scaledCost(150, 0.05, 150, 2000);
+    say({ s: "MORNING", t: "A storm surged the wiring. Electrician asks " + fmtMoney(cost) + "." }, () => {
+      askChoice("POWER SURGE", makeCashOrDebtOptions(cost, "PAY", (how) => {
+        addEventLog("Power surge", how); saveGame();
+        say("Breakers replaced (" + how + ").", done);
+      }, "RESET (-10E)", () => {
+        state.energy = Math.max(1, state.energy - 10);
+        if (!state.familyLeft) state.happiness = Math.max(0, state.happiness - 7);
+        sfx("lose"); addEventLog("Power surge", "DIY -10E H-7"); saveGame();
+        say("Hours wrestling breakers. -10 Energy, Happiness -7.", () => checkFamilyLeft(done));
+      }));
+    });
+  }},
+  // CHOICE / GAMBLE (7)
+  { id: "sure_thing", run: (done) => {
+    const cost = 500;
+    say({ s: "STRANGER", t: "Psst. $500 buys a 'sure thing' dealer read for today. Deal?" }, () => {
+      askChoice("TIP $500?", makeCashOrDebtOptions(cost, "PAY", (how) => {
+        if (Math.random() < 0.5) {
+          state.activeEffects.luckToday = (state.activeEffects.luckToday || 0) + 0.015;
+          sfx("win"); addEventLog("Sure-thing tip", "REAL! LUCK+1.5%"); saveGame();
+          say("It checks out! Sharp reads all day (+1.5% luck today).", done);
+        } else {
+          sfx("lose"); addEventLog("Sure-thing tip", "SCAM " + how); saveGame();
+          say("The tip was garbage. You got played (" + how + ").", done);
+        }
+      }, "PASS", () => {
+        addEventLog("Sure-thing tip", "PASSED"); saveGame();
+        say("You walk past. Probably smart.", done);
+      }));
+    });
+  }},
+  { id: "friend_loan", run: (done) => {
+    const amt = scaledCost(200, 0.10, 100, 5000);
+    const due = state.day + 3 + Math.floor(Math.random() * 3); // 3-5 days
+    say({ s: "OLD PAL", t: "I'm desperate. Lend me " + fmtMoney(amt) + "? I'll pay double in a few days." }, () => {
+      askChoice("LOAN?", [
+        ...(state.cash >= amt ? [{ label: "LEND " + fmtCompact(amt), cb: () => {
+          state.cash -= amt;
+          state.pendingLoans.push({ dueDay: due, amount: amt * 2, repay: Math.random() < 0.70 });
+          sfx("cash"); addEventLog("Friend loan", "LENT " + fmtCompact(amt)); saveGame();
+          say("He squeezes your hand and disappears down the block.", done);
+        }}] : []),
+        { label: "DEBT +" + fmtCompact(Math.round(amt * 1.1)), cb: () => {
+          addDebtExtra(amt);
+          state.pendingLoans.push({ dueDay: due, amount: amt * 2, repay: Math.random() < 0.70 });
+          sfx("lose"); addEventLog("Friend loan", "DEBT LEND " + fmtCompact(amt)); saveGame();
+          say("You put it on Vance's tab and hand over the cash.", done);
+        }},
+        { label: "REFUSE", cb: () => {
+          addEventLog("Friend loan", "REFUSED"); saveGame();
+          say("He mutters under his breath and walks off.", done);
+        }}
+      ]);
+    });
+  }},
+  { id: "sell_car", cond: () => !state.shiftsPayHalved, run: (done) => {
+    const amt = scaledGain(3000, 0.20, 3000, 25000);
+    say({ s: "BUYER", t: "Cash right now for your car: " + fmtMoney(amt) + ". Shifts'll pay half without it." }, () => {
+      askChoice("SELL CAR?", [
+        { label: "SELL +" + fmtCompact(amt), cb: () => {
+          state.cash += amt; if (state.cash > state.stats.peakCash) state.stats.peakCash = state.cash;
+          state.shiftsPayHalved = true;
+          if (!state.familyLeft) state.happiness = Math.max(0, state.happiness - 10);
+          sfx("cash"); addEventLog("Sold your car", "+" + fmtCompact(amt) + " PAY/2"); saveGame();
+          say("Keys handed over. +" + fmtMoney(amt) + ". Shift pay halved, Happy -10.", () => checkFamilyLeft(done));
+        }},
+        { label: "KEEP CAR", cb: () => {
+          addEventLog("Sell car offer", "KEPT CAR"); saveGame();
+          say("You keep the keys. Good call.", done);
+        }}
+      ]);
+    });
+  }},
+  { id: "bookie_token", run: (done) => {
+    say({ s: "BOOKIE", t: "Shady guy slips you a free $5,000 bet token. Good today only. Take it?" }, () => {
+      askChoice("$5K TOKEN?", [
+        { label: "TAKE IT", cb: () => {
+          state.activeEffects.freeBetToken = 5000;
+          state.activeEffects.freeBetUsed = false;
+          sfx("win"); addEventLog("Bookie $5K token", "ACCEPTED"); saveGame();
+          say("Use it at any casino table today. Winnings are pure cash!", done);
+        }},
+        { label: "DECLINE", cb: () => {
+          addEventLog("Bookie $5K token", "DECLINED"); saveGame();
+          say("Nothing in this town is really free. You walk away.", done);
+        }}
+      ]);
+    });
+  }},
+  { id: "pawn_watch", run: (done) => {
+    const amt = scaledGain(400, 0.05, 400, 4000);
+    say({ s: "PAWN", t: "Pawn guy eyes your old watch. Offers " + fmtMoney(amt) + " right now." }, () => {
+      askChoice("PAWN WATCH?", [
+        { label: "SELL +" + fmtCompact(amt), cb: () => {
+          state.cash += amt; if (state.cash > state.stats.peakCash) state.stats.peakCash = state.cash;
+          if (!state.familyLeft) state.happiness = Math.max(0, state.happiness - 6);
+          sfx("cash"); addEventLog("Pawned watch", "+" + fmtCompact(amt) + " H-6"); saveGame();
+          say("Watch gone. +" + fmtMoney(amt) + ". Happiness -6.", () => checkFamilyLeft(done));
+        }},
+        { label: "KEEP IT", cb: () => {
+          addEventLog("Pawn watch offer", "KEPT"); saveGame();
+          say("Some things stay on your wrist.", done);
+        }}
+      ]);
+    });
+  }},
+  { id: "trash_duty", run: (done) => {
+    const amt = scaledGain(100, 0.02, 100, 800);
+    say({ s: "RICK", t: "Need someone to haul scrap off the books. " + fmtMoney(amt) + " for 15 energy." }, () => {
+      askChoice("HAUL SCRAP?", [
+        { label: "DO IT (-15E)", dim: state.energy < 16, cb: () => {
+          if (state.energy < 16) { say("Too tired to haul scrap.", done); return; }
+          state.energy -= 15;
+          state.cash += amt; if (state.cash > state.stats.peakCash) state.stats.peakCash = state.cash;
+          sfx("cash"); addEventLog("Off-book scrap job", "+" + fmtCompact(amt)); saveGame();
+          say("Dirty work, clean cash: +" + fmtMoney(amt) + ".", done);
+        }},
+        { label: "PASS", cb: () => {
+          addEventLog("Off-book scrap job", "PASSED"); saveGame();
+          say("Saved your back for the tables.", done);
+        }}
+      ]);
+    });
+  }},
+  { id: "street_dice", run: (done) => {
+    const bet = Math.min(Math.max(50, Math.floor(state.cash * 0.10)), 2000);
+    say({ s: "SHOOTER", t: "Quick street roll? " + fmtMoney(bet) + " on one shot. Double or nothing." }, () => {
+      const opts = [];
+      if (state.cash >= bet) {
+        opts.push({ label: "ROLL " + fmtCompact(bet), cb: () => {
+          state.cash -= bet;
+          if (Math.random() < 0.5 + getLuckShift()) {
+            state.cash += bet * 2; if (state.cash > state.stats.peakCash) state.stats.peakCash = state.cash;
+            sfx("win"); addEventLog("Street dice", "WON +" + fmtCompact(bet)); saveGame();
+            say("Seven! You double up +" + fmtMoney(bet) + ".", done);
+          } else {
+            sfx("lose"); addEventLog("Street dice", "LOST -" + fmtCompact(bet)); saveGame();
+            say("Snake eyes. He grabs the bills and grins.", done);
+          }
+        }});
+      }
+      opts.push({ label: "DEBT +" + fmtCompact(Math.round(bet * 1.1)), cb: () => {
+        addDebtExtra(bet);
+        if (Math.random() < 0.5 + getLuckShift()) {
+          state.cash += bet * 2; if (state.cash > state.stats.peakCash) state.stats.peakCash = state.cash;
+          sfx("win"); addEventLog("Street dice", "DEBT WIN +" + fmtCompact(bet * 2)); saveGame();
+          say("Hit! +" + fmtMoney(bet * 2) + " cash (debt +" + fmtMoney(Math.round(bet * 1.1)) + ").", done);
+        } else {
+          sfx("lose"); addEventLog("Street dice", "DEBT LOST"); saveGame();
+          say("Missed. That cost stays on Vance's tab.", done);
+        }
+      }});
+      opts.push({ label: "PASS", cb: () => {
+        addEventLog("Street dice", "PASSED"); saveGame();
+        say("You keep walking.", done);
+      }});
+      askChoice("STREET DICE", opts);
+    });
+  }}
+];
+
+function triggerMorningEvent(afterCb) {
+  const pool = MORNING_EVENTS.filter(ev => {
+    if (ev.cond && !ev.cond()) return false;
+    const last = state.eventRecent[ev.id];
+    if (last !== undefined && state.day - last < 5) return false;
+    return true;
+  });
+  if (pool.length === 0) { if (afterCb) afterCb(); return; }
+  const ev = pool[Math.floor(Math.random() * pool.length)];
+  state.eventRecent[ev.id] = state.day;
+  saveGame();
+  ev.run(afterCb || (() => {}));
+}
+
+function resolveDueLoans(afterCb) {
+  if (!Array.isArray(state.pendingLoans) || state.pendingLoans.length === 0) { if (afterCb) afterCb(); return; }
+  const due = state.pendingLoans.filter(l => l.dueDay <= state.day);
+  state.pendingLoans = state.pendingLoans.filter(l => l.dueDay > state.day);
+  if (due.length === 0) { if (afterCb) afterCb(); return; }
+  const msgs = [];
+  for (const l of due) {
+    if (l.repay) {
+      state.cash += l.amount;
+      if (state.cash > state.stats.peakCash) state.stats.peakCash = state.cash;
+      msgs.push({ s: "LOAN", t: "Your old friend came through! Repaid " + fmtMoney(l.amount) + "!" });
+      addEventLog("Friend loan repaid", "+" + fmtCompact(l.amount));
+    } else {
+      msgs.push({ s: "LOAN", t: "Your old friend skipped town. That money is gone." });
+      addEventLog("Friend loan vanished", "DEFAULTED");
+    }
+  }
+  sfx(due.some(l => l.repay) ? "win" : "lose");
+  saveGame();
+  say(msgs, afterCb);
+}
+
+// --- EVENT LOG VIEWER (from Start Menu) ---
+let logScroll = 0;
+function openEventLog() {
+  logScroll = 0;
+  scene = "eventLog";
+}
+function updateEventLog() {
+  const list = state.eventHistory || [];
+  if (just.up && logScroll > 0) { logScroll--; sfx("cursor"); }
+  if (just.down && logScroll < Math.max(0, list.length - 5)) { logScroll++; sfx("cursor"); }
+  if (just.b || just.start) { sfx("back"); scene = "startMenu"; }
+}
+function drawEventLog() {
+  ctx.fillStyle = "#141824"; ctx.fillRect(0, 0, W, H);
+  drawBox(4, 4, W - 8, H - 8);
+  const list = state.eventHistory || [];
+  drawText("EVENT LOG (" + list.length + ")", 10, 10, "#284898");
+  drawText("B:BACK", 148, 10, "#505060", "right");
+  ctx.fillStyle = "#b8b8c0"; ctx.fillRect(10, 19, W - 20, 1);
+  if (list.length === 0) {
+    drawText("NO EVENTS YET.", 80, 66, "#606070", "center");
+    return;
+  }
+  for (let i = 0; i < 5; i++) {
+    const idx = logScroll + i;
+    if (idx >= list.length) break;
+    const ev = list[idx];
+    const y = 25 + i * 21;
+    drawText("D" + ev.day + " " + ev.summary.slice(0, 24), 10, y, "#141418");
+    drawText("  " + ev.choice.slice(0, 26), 10, y + 9, "#186848");
+  }
+  if (list.length > 5) {
+    drawText("UP/DN SCROLL", 80, 129, "#606070", "center");
+  }
+}
+
+// --- PATCH NOTES VIEWER (auto-driven from PATCH_NOTES array) ---
+let patchReturn = "title";
+let patchScrollPx = 0;
+let patchTargetPx = 0;
+let patchLines = [];
+let patchMaxScrollPx = 0;
+let patchSwipeY = null;
+const PATCH_VIEW_TOP = 24;
+const PATCH_VIEW_H = 101; // rows 24..125 inside bordered box
+const PATCH_LINE_H = 8;
+
+function getLatestPatchVersion() {
+  return PATCH_NOTES.length > 0 ? PATCH_NOTES[0].version : "";
+}
+function getLastSeenPatchVersion() {
+  try {
+    const stored = localStorage.getItem(PATCH_SEEN_KEY);
+    if (stored) return stored;
+  } catch (e) {}
+  return state.lastSeenPatchVersion || null;
+}
+function hasUnseenPatchNotes() {
+  const latest = getLatestPatchVersion();
+  return !!latest && getLastSeenPatchVersion() !== latest;
+}
+function markPatchNotesSeen() {
+  const latest = getLatestPatchVersion();
+  if (!latest) return;
+  try { localStorage.setItem(PATCH_SEEN_KEY, latest); } catch (e) {}
+  state.lastSeenPatchVersion = latest;
+  if (hasSave()) saveGame();
+}
+function buildPatchLines() {
+  const out = [];
+  const maxCols = 26; // 26 * 5 = 130px inside 136px inner text area (never overflows)
+  for (let i = 0; i < PATCH_NOTES.length; i++) {
+    const entry = PATCH_NOTES[i];
+    if (i > 0) out.push({ type: "gap", text: "" });
+    const head = "v" + entry.version + " \u2014 " + entry.title;
+    const hLines = wrapText(head, maxCols);
+    for (let h = 0; h < hLines.length; h++) {
+      out.push({ type: "head", text: hLines[h] });
+    }
+    for (let j = 0; j < entry.notes.length; j++) {
+      const wrapped = wrapText(entry.notes[j], maxCols - 2);
+      for (let k = 0; k < wrapped.length; k++) {
+        out.push({ type: "note", text: (k === 0 ? "- " : "  ") + wrapped[k] });
+      }
+    }
+  }
+  return out;
+}
+function openPatchNotes(returnTo) {
+  patchReturn = returnTo || "title";
+  patchLines = buildPatchLines();
+  const totalH = patchLines.length * PATCH_LINE_H;
+  patchMaxScrollPx = Math.max(0, totalH - PATCH_VIEW_H);
+  patchScrollPx = 0;
+  patchTargetPx = 0;
+  markPatchNotesSeen();
+  scene = "patchNotes";
+}
+function scrollPatchBy(deltaPx) {
+  patchTargetPx = clamp(patchTargetPx + deltaPx, 0, patchMaxScrollPx);
+}
+function updatePatchNotes(dt) {
+  const d = dt || 0.016;
+  if (just.b) { sfx("back"); scene = patchReturn; return; }
+  if (just.up) { scrollPatchBy(-PATCH_LINE_H * 2); sfx("cursor"); }
+  if (just.down) { scrollPatchBy(PATCH_LINE_H * 2); sfx("cursor"); }
+  if (held.up && holdTime.up > 0.22) scrollPatchBy(-96 * d);
+  if (held.down && holdTime.down > 0.22) scrollPatchBy(96 * d);
+  // Smooth ease toward target scroll offset
+  const diff = patchTargetPx - patchScrollPx;
+  if (Math.abs(diff) < 0.5) patchScrollPx = patchTargetPx;
+  else patchScrollPx += diff * Math.min(1, d * 14);
+}
+function drawPatchNotes() {
+  ctx.fillStyle = "#141824"; ctx.fillRect(0, 0, W, H);
+  drawBox(4, 4, W - 8, H - 8);
+  drawText("PATCH NOTES", 10, 10, "#284898");
+  drawText("B:BACK", 148, 10, "#505060", "right");
+  ctx.fillStyle = "#b8b8c0"; ctx.fillRect(10, 19, W - 20, 1);
+
+  // Clip scrollable area cleanly inside white box
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(8, PATCH_VIEW_TOP, 134, PATCH_VIEW_H);
+  ctx.clip();
+  const baseY = PATCH_VIEW_TOP - Math.round(patchScrollPx);
+  for (let i = 0; i < patchLines.length; i++) {
+    const y = baseY + i * PATCH_LINE_H;
+    if (y + PATCH_LINE_H < PATCH_VIEW_TOP - 2) continue;
+    if (y > PATCH_VIEW_TOP + PATCH_VIEW_H + 2) break;
+    const ln = patchLines[i];
+    if (ln.type === "head") drawText(ln.text, 10, y, "#982838");
+    else if (ln.type === "note") drawText(ln.text, 10, y, "#141418");
+  }
+  ctx.restore();
+
+  // Scrollbar & tappable mobile arrows on right margin
+  if (patchMaxScrollPx > 0) {
+    const trackX = 146, trackY = 30, trackH = 88;
+    ctx.fillStyle = "#d8d8e0"; ctx.fillRect(trackX, trackY, 3, trackH);
+    const thumbH = Math.max(12, Math.round((PATCH_VIEW_H / (PATCH_VIEW_H + patchMaxScrollPx)) * trackH));
+    const thumbY = trackY + Math.round((patchScrollPx / patchMaxScrollPx) * (trackH - thumbH));
+    ctx.fillStyle = "#284898"; ctx.fillRect(trackX, thumbY, 3, thumbH);
+    drawText("\u25B2", 145, 22, patchTargetPx > 0 ? "#141418" : "#c0c0c8");
+    drawText("\u25BC", 145, 120, patchTargetPx < patchMaxScrollPx ? "#141418" : "#c0c0c8");
+  }
+
+  ctx.fillStyle = "#b8b8c0"; ctx.fillRect(10, 127, W - 20, 1);
+  drawText(patchMaxScrollPx > 0 ? "UD/SWIPE: SCROLL  B:BACK" : "B: BACK", 80, 130, "#505060", "center");
+}
+
+// Touch swipe + tap-arrow + mouse wheel scrolling on Patch Notes canvas
+canvas.addEventListener("touchstart", (e) => {
+  if (scene !== "patchNotes" || !e.touches || !e.touches[0]) return;
+  const t = e.touches[0];
+  const rect = canvas.getBoundingClientRect();
+  const lx = ((t.clientX - rect.left) / rect.width) * W;
+  const ly = ((t.clientY - rect.top) / rect.height) * H;
+  // Tappable on-screen up/down arrows on mobile
+  if (lx >= 134 && ly < 42) { scrollPatchBy(-PATCH_LINE_H * 3); sfx("cursor"); patchSwipeY = null; return; }
+  if (lx >= 134 && ly > 102) { scrollPatchBy(PATCH_LINE_H * 3); sfx("cursor"); patchSwipeY = null; return; }
+  patchSwipeY = t.clientY;
+}, { passive: true });
+canvas.addEventListener("touchmove", (e) => {
+  if (scene !== "patchNotes" || patchSwipeY === null || !e.touches || !e.touches[0]) return;
+  const rect = canvas.getBoundingClientRect();
+  const dy = patchSwipeY - e.touches[0].clientY;
+  patchSwipeY = e.touches[0].clientY;
+  const scale = rect.height > 0 ? H / rect.height : 1;
+  scrollPatchBy(dy * scale);
+  patchScrollPx = patchTargetPx;
+}, { passive: true });
+canvas.addEventListener("touchend", () => { patchSwipeY = null; }, { passive: true });
+canvas.addEventListener("wheel", (e) => {
+  if (scene !== "patchNotes") return;
+  e.preventDefault();
+  scrollPatchBy(e.deltaY > 0 ? PATCH_LINE_H * 3 : -PATCH_LINE_H * 3);
+}, { passive: false });
+
+// --- BILLY DOYLE ("THE HOUSE") & HEAD-TO-HEAD DUEL ---
+let duel = null;
+function getBillyTaunt() {
+  const pace = getPaceInfo();
+  const dLeft = pace.daysLeft;
+  if (pace.status === "AHEAD OF PACE") {
+    return [
+      "Huh. Ahead of pace. Don't get comfortable—felt stays cold.",
+      "You're beating the clock. Most die trying right about here.",
+      "Clean run so far. Still " + dLeft + " days to give it back."
+    ][state.day % 3];
+  }
+  if (dLeft <= 5) {
+    return [
+      dLeft + " days left. I've seen that exact look on a hundred faces.",
+      "Clock's eating you alive. Nobody outruns midnight.",
+      "Still chasing " + fmtCompact(getDebtLeft()) + "? Sit down and bleed."
+    ][state.day % 3];
+  }
+  if (pace.status === "IN TROUBLE" || pace.status === "BEHIND PACE") {
+    return [
+      "Behind pace. That's usually when people start doubling down.",
+      "Day " + state.day + ", still buried in red. Seen this movie before.",
+      "Desperate bets feed the carpet. Take a breath."
+    ][state.day % 3];
+  }
+  return [
+    "Steady hands. Let's see if they hold till Day 30.",
+    "Day " + state.day + ". House isn't in any hurry.",
+    "I've watched a thousand players swear they'd beat this room."
+  ][state.day % 3];
+}
+
+function getBillyProposedBet() {
+  const fl = getHighestUnlockedFloor();
+  const f = FLOORS[fl];
+  if (state.cash < 10) return 0;
+  const raw = Math.floor(state.cash * 0.12);
+  const clamped = clamp(raw, Math.min(f.minBet, Math.floor(state.cash)), Math.min(f.maxBet, Math.floor(state.cash)));
+  return Math.max(10, Math.min(Math.floor(state.cash), clamped));
+}
+
+function openBillyDoyle() {
+  const offerChallenge = () => {
+    const bet = getBillyProposedBet();
+    if (state.billy.challengeDay === state.day) {
+      say({ s: "BILLY", t: "One hand a day, pal. Come back tomorrow." });
+      return;
+    }
+    if (bet < 10) {
+      say({ s: "BILLY", t: "Come back when you've got ten bucks to put on the felt." });
+      return;
+    }
+    const opts = [
+      { label: "ACCEPT " + fmtCompact(bet), cb: () => startBillyDuel(bet) }
+    ];
+    if (bet * 2 <= state.cash) {
+      opts.push({ label: "RAISE " + fmtCompact(bet * 2), cb: () => startBillyDuel(bet * 2) });
+    }
+    opts.push({ label: "DECLINE", cb: () => {
+      sfx("back");
+      say({ s: "BILLY", t: "Smart to fold? Or just scared? Either way, house keeps its seat." });
+    }});
+    say({ s: "BILLY", t: "One hand of blackjack each vs the dealer. Higher hand takes " + fmtMoney(bet) + "?" }, () => {
+      askChoice("VS BILLY", opts, () => {
+        say({ s: "BILLY", t: "Walk away then. Felt waits." });
+      });
+    });
+  };
+
+  if (!state.billy.met) {
+    state.billy.met = true;
+    saveGame();
+    say([
+      { s: "BILLY", t: "Billy Doyle. But in here, they call me The House. Because the house always wins." },
+      { s: "BILLY", t: "Every day you're still breathing, I'll take one head-to-head hand." }
+    ], offerChallenge);
+  } else {
+    say({ s: "BILLY", t: getBillyTaunt() }, offerChallenge);
+  }
+}
+
+function startBillyDuel(bet) {
+  const actualBet = Math.min(bet, Math.floor(state.cash));
+  if (actualBet <= 0) { say({ s: "BILLY", t: "No cash, no game." }); return; }
+  state.cash -= actualBet;
+  state.billy.challengeDay = state.day;
+  const deck = makeDeck();
+  const you = [deck.pop(), deck.pop()];
+  const billy = [deck.pop(), deck.pop()];
+  const dealer = [deck.pop(), deck.pop()];
+  duel = { bet: actualBet, deck, you, billy, dealer, phase: "play", msg: "", outcome: "", delta: 0, cursor: 0 };
+  sfx("card");
+  scene = "billyDuel";
+  saveGame();
+}
+
+function duelScoreVsDealer(handVal, dealerVal) {
+  if (handVal > 21) return -1;
+  if (dealerVal > 21 || handVal > dealerVal) return 2;
+  if (handVal === dealerVal) return 1;
+  return 0;
+}
+
+function finishBillyDuel() {
+  while (bjVal(duel.billy) < 17) duel.billy.push(duel.deck.pop());
+  while (bjVal(duel.dealer) < 17) duel.dealer.push(duel.deck.pop());
+  const yv = bjVal(duel.you), bv = bjVal(duel.billy), dv = bjVal(duel.dealer);
+  const ys = duelScoreVsDealer(yv, dv);
+  const bs = duelScoreVsDealer(bv, dv);
+  let winner = "tie";
+  if (ys > bs) winner = "you";
+  else if (bs > ys) winner = "billy";
+  else if (ys !== -1 && bs !== -1) {
+    if (yv > bv) winner = "you";
+    else if (bv > yv) winner = "billy";
+  }
+
+  state.stats.gamesPlayed += 1;
+  if (winner === "you") {
+    const pot = duel.bet * 2;
+    state.cash += pot;
+    if (state.cash > state.stats.peakCash) state.stats.peakCash = state.cash;
+    if (pot > state.stats.biggestWin) state.stats.biggestWin = pot;
+    state.billy.wins = (state.billy.wins || 0) + 1;
+    duel.msg = "YOU WIN! +" + fmtMoney(duel.bet);
+    duel.outcome = "win";
+    sfx("bigWin");
+    addEventLog("Vs Billy Doyle", "WON +" + fmtCompact(duel.bet) + " (" + state.billy.wins + "/3)");
+  } else if (winner === "billy") {
+    duel.msg = "BILLY WINS! -" + fmtMoney(duel.bet);
+    duel.outcome = "lose";
+    sfx("lose");
+    addEventLog("Vs Billy Doyle", "LOST -" + fmtCompact(duel.bet));
+  } else {
+    state.cash += duel.bet;
+    duel.msg = "TIE — BET RETURNED";
+    duel.outcome = "tie";
+    sfx("cursor");
+    addEventLog("Vs Billy Doyle", "PUSH $0");
+  }
+  duel.phase = "done";
+  saveGame();
+}
+
+function updateBillyDuel() {
+  if (!duel) { scene = "overworld"; return; }
+  if (duel.phase === "play") {
+    if (just.left || just.right) { duel.cursor = 1 - duel.cursor; sfx("cursor"); }
+    if (just.a) {
+      if (duel.cursor === 0) {
+        duel.you.push(duel.deck.pop());
+        sfx("card");
+        if (bjVal(duel.you) >= 21) finishBillyDuel();
+      } else {
+        sfx("select");
+        finishBillyDuel();
+      }
+    }
+  } else if (duel.phase === "done") {
+    if (just.a || just.b) {
+      const unlockedChip = state.billy.wins >= 3 && !state.billy.luckyChip;
+      duel = null;
+      scene = "overworld";
+      if (unlockedChip) {
+        state.billy.luckyChip = true;
+        sfx("bigWin"); triggerFlash("#ffe870", 0.35);
+        addEventLog("Billy's Lucky Chip", "+1% LUCK PERM!");
+        saveGame();
+        say([
+          { s: "BILLY", t: "Three times. Nobody beats me three times." },
+          { s: "BILLY", t: "Take this chip. Kept me seated twenty years. +1% luck, permanent." }
+        ]);
+      }
+    }
+  }
+}
+
+function drawMiniHand(cards, x, y, hideSecond) {
+  for (let i = 0; i < cards.length; i++) {
+    const cx = x + i * 11;
+    const cw = 15, ch = 22;
+    ctx.fillStyle = "#141418";
+    ctx.fillRect(cx + 1, y, cw - 2, ch);
+    ctx.fillRect(cx, y + 1, cw, ch - 2);
+    if (hideSecond && i === 1) {
+      ctx.fillStyle = "#284888"; ctx.fillRect(cx + 2, y + 2, cw - 4, ch - 4);
+    } else {
+      const c = cards[i];
+      ctx.fillStyle = "#f8f8f0"; ctx.fillRect(cx + 1, y + 1, cw - 2, ch - 2);
+      const col = (c.s === 1 || c.s === 2) ? "#c82428" : "#181820";
+      drawText(c.r === 9 ? "T" : RANKS[c.r], cx + 2, y + 2, col);
+      drawText(SUITS[c.s], cx + 5, y + 12, col);
+    }
+  }
+}
+
+function drawBillyDuel() {
+  if (!duel) return;
+  ctx.fillStyle = "#1a1424"; ctx.fillRect(0, 0, W, H);
+  ctx.fillStyle = "#14141c"; ctx.fillRect(0, 0, W, 14);
+  ctx.fillStyle = "#c8a038"; ctx.fillRect(0, 13, W, 1);
+  drawText("VS THE HOUSE", 4, 4, "#ffe868");
+  drawText("POT " + fmtCompact(duel.bet * 2), W - 4, 4, "#80f0a0", "right");
+
+  const done = duel.phase === "done";
+  drawText("DEALER" + (done ? " " + bjVal(duel.dealer) : ""), 8, 19, "#c8c8d8");
+  drawMiniHand(duel.dealer, 8, 28, !done);
+
+  drawText("BILLY" + (done ? " " + bjVal(duel.billy) : ""), 88, 19, "#f8d858");
+  drawMiniHand(duel.billy, 88, 28, !done);
+
+  drawText("YOU " + bjVal(duel.you), 8, 58, "#80f0a0");
+  drawMiniHand(duel.you, 8, 67, false);
+
+  drawBox(2, H - 38, W - 4, 36);
+  if (duel.phase === "play") {
+    drawText("BEAT BILLY VS DEALER!", 8, H - 31, "#285098");
+    drawText((duel.cursor === 0 ? "\u25B6" : " ") + " HIT", 20, H - 17, "#141418");
+    drawText((duel.cursor === 1 ? "\u25B6" : " ") + " STAND", 82, H - 17, "#141418");
+  } else {
+    drawText(duel.msg, 8, H - 30, duel.outcome === "win" ? "#187840" : duel.outcome === "lose" ? "#a82028" : "#285098");
+    drawText("WINS: " + state.billy.wins + "/3" + (state.billy.luckyChip ? " (CHIP)" : ""), 8, H - 19, "#986810");
+    drawText("A / B: CONTINUE", 8, H - 10, "#505060");
+  }
+}
+
+// ============================================================================
 // 9. OVERWORLD MOVEMENT, MAIN LOOP, TRANSITIONS & BOOT
 // ============================================================================
 function updateOverworld(dt) {
-  // Opening cutscene skippable with B
+  // Opening & Collector cutscenes skippable with B (collector only after first viewing)
   if (scene === "cutscene") {
     if (just.b) {
-      sfx("back");
-      dlgQueue = []; dlgLines = []; dlgDoneCb = null;
-      cutsceneVance = null; scene = "overworld"; saveGame();
-      return;
+      if (activeCollectorDay !== null) {
+        if (hasSeenCutscene("col" + activeCollectorDay)) {
+          sfx("back");
+          dlgQueue = []; dlgLines = []; dlgDoneCb = null;
+          const fn = activeCollectorFinish;
+          activeCollectorFinish = null;
+          if (fn) fn();
+          return;
+        }
+      } else {
+        sfx("back");
+        dlgQueue = []; dlgLines = []; dlgDoneCb = null;
+        cutsceneVance = null; scene = "overworld"; saveGame();
+        return;
+      }
     }
     updateDialogue(dt);
     return;
@@ -3880,6 +5110,14 @@ function updateOverworld(dt) {
       const w = MAPS[state.player.map].warps[key];
       if (w) { warpTo(w.map, w.x, w.y, w.dir); return; }
     }
+    return;
+  }
+
+  // Check queued collector visit (never interrupts casino games!)
+  if (pendingCollector !== null) {
+    const dNum = pendingCollector;
+    pendingCollector = null;
+    triggerCollectorVisit(dNum);
     return;
   }
 
@@ -3954,6 +5192,13 @@ function tick(ts) {
     const clockRuns = (scene === "overworld" && !dlgActive() && !choiceActive()) || (scene === "casinoGame" && cg && cg.phase === "play");
     if (clockRuns) {
       state.minute += dt;
+      // Queue timed collector warnings (never interrupt a casino game!)
+      if (state.day === 27 && state.minute >= 20 * 60 && !state.collectorVisits[27] && pendingCollector !== 27) {
+        pendingCollector = 27;
+      }
+      if (state.day === 30 && state.minute >= 23 * 60 && !state.collectorVisits[30] && pendingCollector !== 30) {
+        pendingCollector = 30;
+      }
       if (state.minute >= 1440) {
         state.minute = 1439;
         say("Midnight! The day has ended.", () => advanceToNextDay(false));
@@ -3968,6 +5213,9 @@ function tick(ts) {
     else if (scene === "overworld" || scene === "cutscene") updateOverworld(dt);
     else if (scene === "startMenu") updateStartMenu();
     else if (scene === "helpMenu") updateHelpMenu();
+    else if (scene === "patchNotes") updatePatchNotes(dt);
+    else if (scene === "eventLog") updateEventLog();
+    else if (scene === "billyDuel") updateBillyDuel();
     else if (scene === "debtPay") updateDebtPay();
     else if (scene === "computer") updateComputer();
     else if (scene === "workShift") updateWorkShift(dt);
@@ -3993,6 +5241,9 @@ function tick(ts) {
     drawDialogue();
   } else if (scene === "startMenu") drawStartMenu();
   else if (scene === "helpMenu") drawHelpMenu();
+  else if (scene === "patchNotes") drawPatchNotes();
+  else if (scene === "eventLog") drawEventLog();
+  else if (scene === "billyDuel") drawBillyDuel();
   else if (scene === "debtPay") drawDebtPay();
   else if (scene === "computer") drawComputer();
   else if (scene === "workShift") drawWorkShift();
