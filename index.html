@@ -192,6 +192,17 @@ const START_MINUTE = 420; // 7:00 AM
 // ============================================================================
 const PATCH_NOTES = [
   {
+    version: "1.5",
+    title: "EXPAND THE TOWN",
+    notes: [
+      "Three new buildings: pawn shop, loan office, and diner.",
+      "Pawn your family's possessions for fast cash — buy them back within 5 days or lose them.",
+      "Borrow from the loan shark. Interest is brutal. He smiles.",
+      "Eat at the diner to restore energy, or bring the family.",
+      "Trade stocks on your home computer. Billy has tips. Trust him?"
+    ]
+  },
+  {
     version: "1.4",
     title: "POLISH PASS",
     notes: [
@@ -520,8 +531,15 @@ function createDefaultState() {
       met: false,
       wins: 0,
       challengeDay: 0,
-      luckyChip: false
+      luckyChip: false,
+      tipDay: -99
     },
+    pawned: {},
+    pawnTotalCount: 0,
+    pawnCommentPending: null,
+    sharkLoan: null,
+    dinerFamilyMealDay: -99,
+    stocks: null,
     stats: { daysSurvived: 1, peakCash: 10, biggestWin: 0, gamesPlayed: 0, finalHappiness: 70 },
     player: { map: "home", x: 4, y: 5, dir: "down" },
     rocketHistory: [1.42, 2.85, 1.09, 4.20, 1.77, 1.24, 6.15, 2.03, 1.00, 3.31],
@@ -927,6 +945,13 @@ function loadGame(slotNum) {
     }
     state.pendingLoans = Array.isArray(d.pendingLoans) ? d.pendingLoans : [];
     state.billy = Object.assign(def.billy, d.billy || {});
+    if (typeof state.billy.tipDay !== "number") state.billy.tipDay = -99;
+    state.pawned = (d.pawned && typeof d.pawned === "object") ? Object.assign({}, d.pawned) : {};
+    state.pawnTotalCount = Math.max(typeof d.pawnTotalCount === "number" ? d.pawnTotalCount : 0, Object.keys(state.pawned).length);
+    state.pawnCommentPending = (typeof d.pawnCommentPending === "string" || (d.pawnCommentPending && typeof d.pawnCommentPending === "object")) ? d.pawnCommentPending : null;
+    state.sharkLoan = (d.sharkLoan && typeof d.sharkLoan === "object" && d.sharkLoan.balance > 0) ? Object.assign({}, d.sharkLoan) : null;
+    state.dinerFamilyMealDay = typeof d.dinerFamilyMealDay === "number" ? d.dinerFamilyMealDay : -99;
+    state.stocks = (d.stocks && typeof d.stocks === "object") ? normalizeStocks(d.stocks) : createDefaultStocks();
     state.stats = Object.assign(def.stats, d.stats || {});
     state.player = Object.assign(def.player, d.player || {});
     state.settings = Object.assign(def.settings, d.settings || {});
@@ -1422,13 +1447,19 @@ const BGM = {
   casino1:    { tempo: 0.19, wave: "square",   leadVol: 0.052, lead: [64,67,70,69,67,64,62,64,67,72,71,69,67,65,64,0], bass: [48,55,48,55,46,53,46,53,45,52,45,52,43,50,43,55] },
   casino2:    { tempo: 0.18, wave: "square",   leadVol: 0.058, lead: [69,72,76,74,72,71,69,72,76,79,77,76,74,71,69,0], bass: [45,52,48,52,41,48,43,50,45,52,48,52,40,47,45,0], chord: [57,60,64,60,53,57,60,57,57,60,64,60,52,55,57,0] },
   casino3:    { tempo: 0.17, wave: "square",   leadVol: 0.064, lead: [71,74,78,76,74,73,71,70,71,74,79,78,76,74,71,0], bass: [47,54,47,54,45,52,46,53,47,54,43,50,42,49,47,54], chord: [59,62,66,62,57,61,64,61,59,62,66,62,55,59,59,0], hat: true },
-  casino4:    { tempo: 0.17, wave: "square",   leadVol: 0.068, lead: [72,76,79,84,83,79,76,74,72,75,79,82,81,79,76,0], bass: [48,55,60,55,43,50,55,50,46,53,58,53,41,48,55,0], chord: [60,64,67,72,55,59,62,67,58,62,65,70,53,57,60,0], hat: true, shimmer: true }
+  casino4:    { tempo: 0.17, wave: "square",   leadVol: 0.068, lead: [72,76,79,84,83,79,76,74,72,75,79,82,81,79,76,0], bass: [48,55,60,55,43,50,55,50,46,53,58,53,41,48,55,0], chord: [60,64,67,72,55,59,62,67,58,62,65,70,53,57,60,0], hat: true, shimmer: true },
+  pawn:       { tempo: 0.28, wave: "triangle", leadVol: 0.048, lead: [57,0,60,62,60,0,59,55,57,0,60,64,62,0,59,0], bass: [45,0,52,0,43,0,50,0,41,0,48,0,40,0,45,0] },
+  loans:      { tempo: 0.38, wave: "triangle", leadVol: 0.036, lead: [52,0,0,55,54,0,0,0,51,0,0,47,48,0,0,0], bass: [40,0,0,0,39,0,0,0,38,0,0,0,36,0,35,0] },
+  diner:      { tempo: 0.20, wave: "square",   leadVol: 0.046, lead: [65,69,72,74,72,69,67,0,64,67,70,72,70,67,65,0], bass: [41,0,48,0,43,0,50,0,48,0,55,0,46,0,48,0], hat: true }
 };
 
 function getDesiredBgm() {
   if (scene === "title" || scene === "slotSelect" || scene === "ending") return "title";
   if (state.player.map === "home") return "home";
   if (state.player.map === "gas") return "gas";
+  if (state.player.map === "pawn") return "pawn";
+  if (state.player.map === "loans") return "loans";
+  if (state.player.map === "diner") return "diner";
   if (state.player.map.startsWith("casino")) {
     const fl = Number(state.player.map.slice(6)) || 1;
     return FLOORS[fl].bgm;
@@ -1666,6 +1697,16 @@ function getCharPal(kind, floorNum) {
   if (kind === "rick")   return { o:"#141418", h:"#483020", s:"#e8b890", e:"#181820", c:"#288848", p:"#304058", b:"#282018", a:"#206838", g:"#f0f0e0" };
   if (kind === "hank")   return { o:"#141418", h:"#9898a0", s:"#e8ba94", e:"#181820", c:"#785838", p:"#384840", b:"#282018", a:"#604828", g:"#d8c098" };
   if (kind === "sunny")  return { o:"#141418", h:"#d8a038", s:"#f4cca8", e:"#181820", c:"#388898", p:"#483858", b:"#382820", a:"#d8a038", g:"#f8f0d8" };
+  if (kind === "morris") return { o:"#141214", h:"#707078", s:"#e4b690", e:"#181820", c:"#584438", p:"#2c2c34", b:"#201814", a:"#584438", g:"#d8a840" };
+  if (kind === "gray")   return { o:"#0c0c10", h:"#b8bcc4", s:"#e0c4aa", e:"#181820", c:"#4c5058", p:"#2c3038", b:"#141418", a:"#4c5058", g:"#e0e0e0" };
+  if (kind === "dolly")  return { o:"#181418", h:"#884030", s:"#f4c8a2", e:"#181820", c:"#e86878", p:"#f4f0e8", b:"#482820", a:"#f4f0e8", g:"#f4f0e8" };
+  if (kind === "chef")   return { o:"#181418", h:"#f4f4ee", s:"#eab892", e:"#181820", c:"#f8f8f4", p:"#3c4048", b:"#201818", a:"#f8f8f4", g:"#b82830" };
+  if (kind === "prep")   return { o:"#181418", h:"#483024", s:"#e4b088", e:"#181820", c:"#346870", p:"#282c34", b:"#201818", a:"#f0eee8", g:"#d8a840" };
+  if (kind === "dpatronA") return { o:"#141418", h:"#684828", s:"#f0c098", e:"#181820", c:"#4870a8", p:"#2c3448", b:"#282018", a:"#305080", g:"#e8c860" };
+  if (kind === "dpatronB") return { o:"#141418", h:"#984838", s:"#f4caa6", e:"#181820", c:"#688848", p:"#383840", b:"#382820", a:"#486830", g:"#f0e0a0" };
+  if (kind === "dpatronC") return { o:"#141418", h:"#c8a048", s:"#f2c49e", e:"#181820", c:"#985878", p:"#343048", b:"#282020", a:"#784060", g:"#f8d888" };
+  if (kind === "dpatronD") return { o:"#141418", h:"#343038", s:"#e6b890", e:"#181820", c:"#b87838", p:"#2c3038", b:"#201818", a:"#885828", g:"#f0e8d0" };
+  if (kind === "vera")   return { o:"#141418", h:"#343048", s:"#eab892", e:"#181820", c:"#685898", p:"#2c283c", b:"#201820", a:"#685898", g:"#e8d080" };
   if (kind === "cashier") {
     const f = FLOORS[floorNum || 1];
     return { o:"#141418", h:"#281c28", s:"#f0c4a0", e:"#181820", c:f.npcCoat, p:"#202028", b:"#141418", a:f.npcCoat, g:f.accent };
@@ -1848,7 +1889,7 @@ function applyDayNightTint(isIndoor, isPenthouse) {
   }
 }
 
-function isGrassLike(t) { return t === "." || t === "f" || t === "T" || t === "n" || t === "L"; }
+function isGrassLike(t) { return t === "." || t === "f" || t === "T" || t === "n" || t === "L" || t === "s" || t === "(" || t === ")" || t === "[" || t === "]" || t === "{" || t === "}" || t === ";"; }
 function isPathLike(t) { return t === ","; }
 function isWaterTile(t) { return t === "w"; }
 function drawShadowStrip(sx, sy, w, h, alpha) {
@@ -1904,17 +1945,17 @@ function drawTile(code, sx, sy, mapId, col, row) {
       break;
     }
     case ",": { // Brick/cobble path with worn grass edges (or gas concrete forecourt slab)
-      if (mapId === "town" && r >= 9 && r <= 9 && c >= 11 && c <= 16) {
+      if (mapId === "town" && (r >= 16 && r <= 18 && c >= 21 && c <= 26)) {
         // Gas station concrete forecourt slab
-        ctx.fillStyle = "#7c7e88"; ctx.fillRect(sx, sy, 16, 16);
-        ctx.fillStyle = "#686a74";
+        ctx.fillStyle = "#8a8c96"; ctx.fillRect(sx, sy, 16, 16);
+        ctx.fillStyle = "#727480";
         ctx.fillRect(sx, sy + 15, 16, 1); ctx.fillRect(sx + 15, sy, 1, 16);
-        ctx.fillStyle = "#9496a0";
+        ctx.fillStyle = "#a2a4ae";
         if ((c + r) & 1) ctx.fillRect(sx + 2, sy + 3, 2, 1);
-        // Painted white parking lines
-        if (c === 13 || c === 14) {
-          ctx.fillStyle = "#d8dce4";
-          ctx.fillRect(sx + (c === 13 ? 13 : 2), sy + 2, 2, 12);
+        // Painted white parking lines near pumps
+        if (r === 17 && (c === 23 || c === 25)) {
+          ctx.fillStyle = "#e0e4ea";
+          ctx.fillRect(sx + 1, sy + 2, 2, 12);
         }
         break;
       }
@@ -2028,14 +2069,48 @@ function drawTile(code, sx, sy, mapId, col, row) {
       }
       break;
     }
-    case "n": { // White picket fence with contact shadow
+    case "n": { // White picket fence — straight auto-connecting rectangle runs, even pickets, corner/end posts
       drawTile(".", sx, sy, mapId, c, r);
-      drawShadowStrip(sx, sy + 13, 16, 2, 0.25);
-      ctx.fillStyle = "#887e70"; ctx.fillRect(sx, sy + 7, 16, 2); ctx.fillRect(sx, sy + 12, 16, 2);
-      ctx.fillStyle = "#f0eae0";
-      ctx.fillRect(sx + 2, sy + 4, 3, 11); ctx.fillRect(sx + 7, sy + 4, 3, 11); ctx.fillRect(sx + 12, sy + 4, 3, 11);
-      ctx.fillStyle = "#c0b4a4";
-      ctx.fillRect(sx + 2, sy + 4, 3, 1); ctx.fillRect(sx + 7, sy + 4, 3, 1); ctx.fillRect(sx + 12, sy + 4, 3, 1);
+      const lf = getTileAt(mapId, c - 1, r) === "n";
+      const rt = getTileAt(mapId, c + 1, r) === "n";
+      const up = getTileAt(mapId, c, r - 1) === "n";
+      const dn = getTileAt(mapId, c, r + 1) === "n";
+      const isCorner = (lf || rt) && (up || dn);
+      const isVertOnly = (up || dn) && !lf && !rt;
+      drawShadowStrip(sx + (isVertOnly ? 5 : 0), sy + 13, isVertOnly ? 6 : 16, 2, 0.24);
+      // Rails
+      ctx.fillStyle = "#8a7e70";
+      if (lf) ctx.fillRect(sx, sy + 7, 8, 2);
+      if (rt) ctx.fillRect(sx + 8, sy + 7, 8, 2);
+      if (lf) ctx.fillRect(sx, sy + 12, 8, 2);
+      if (rt) ctx.fillRect(sx + 8, sy + 12, 8, 2);
+      if (up) ctx.fillRect(sx + 6, sy, 4, 8);
+      if (dn) ctx.fillRect(sx + 6, sy + 8, 4, 8);
+      // Vertical run pickets (clean centered white posts)
+      if (up || dn) {
+        ctx.fillStyle = "#f2ece2";
+        ctx.fillRect(sx + 6, sy + (up ? 0 : 3), 4, (up && dn ? 16 : up ? 12 : 13));
+        ctx.fillStyle = "#c8bcb0";
+        ctx.fillRect(sx + 9, sy + (up ? 0 : 3), 1, (up && dn ? 16 : up ? 12 : 13));
+      }
+      // Horizontal run pickets (even 4px spacing across tile seams!)
+      if (lf || rt) {
+        const pxStart = lf ? 1 : 6;
+        const pxEnd = rt ? 16 : 10;
+        for (let px = 1; px <= 13; px += 4) {
+          if (px + 2 < pxStart || px > pxEnd) continue;
+          ctx.fillStyle = "#f2ece2";
+          ctx.fillRect(sx + px, sy + 5, 2, 10);
+          ctx.fillStyle = "#c8bcb0";
+          ctx.fillRect(sx + px, sy + 5, 2, 1);
+        }
+      }
+      // Crisp square post at corners and fence ends (e.g. gate posts!)
+      if (isCorner || (lf && !rt) || (!lf && rt) || (up && !dn) || (!up && dn)) {
+        ctx.fillStyle = "#8a7e70"; ctx.fillRect(sx + 5, sy + 3, 6, 12);
+        ctx.fillStyle = "#f8f4ec"; ctx.fillRect(sx + 6, sy + 4, 4, 10);
+        ctx.fillStyle = "#d0c4b4"; ctx.fillRect(sx + 5, sy + 3, 6, 2);
+      }
       break;
     }
     case "L": { // Street lamp post on grass with contact shadow & warm globe
@@ -2060,14 +2135,18 @@ function drawTile(code, sx, sy, mapId, col, row) {
 
     // House exterior (blue shingles gable + eaves + chimney + warm windows + ONE centered door)
     case "r": {
+      drawTile(".", sx, sy, mapId, c, r);
       ctx.fillStyle = "#2c5090"; ctx.fillRect(sx, sy, 16, 16);
       ctx.fillStyle = "#1c3868"; ctx.fillRect(sx, sy + 5, 16, 1); ctx.fillRect(sx, sy + 11, 16, 1);
       ctx.fillRect(sx, sy + 14, 16, 2); // overhanging eave shadow
+      // Side roof eaves trim
+      if (mapId === "town" && c === 2) { ctx.fillStyle = "#162848"; ctx.fillRect(sx, sy, 2, 16); }
+      if (mapId === "town" && c === 4) { ctx.fillStyle = "#162848"; ctx.fillRect(sx + 14, sy, 2, 16); }
       ctx.fillStyle = "#4874b8";
       ctx.fillRect(sx + 2, sy + 2, 4, 1); ctx.fillRect(sx + 9, sy + 2, 5, 1);
-      ctx.fillRect(sx + 1, sy + 8, 6, 1); ctx.fillRect(sx + 10, sy + 8, 4, 1);
+      ctx.fillRect(sx + 2, sy + 8, 5, 1); ctx.fillRect(sx + 10, sy + 8, 4, 1);
       ctx.fillStyle = "#162848"; ctx.fillRect(sx + 5, sy + 1, 1, 4); ctx.fillRect(sx + 11, sy + 6, 1, 5);
-      // Gable peak on center roof tile (3,7)
+      // Gable peak on center roof tile (c=3)
       if (mapId === "town" && c === 3) {
         ctx.fillStyle = "#e8dcc0";
         ctx.fillRect(sx + 4, sy + 11, 8, 5);
@@ -2076,7 +2155,7 @@ function drawTile(code, sx, sy, mapId, col, row) {
         ctx.fillRect(sx + 2, sy + 10, 3, 2); ctx.fillRect(sx + 11, sy + 10, 3, 2);
         ctx.fillRect(sx + 4, sy + 7, 3, 2); ctx.fillRect(sx + 9, sy + 7, 3, 2);
       }
-      // Brick chimney on right slope (4,7)
+      // Brick chimney on right slope (c=4)
       if (mapId === "town" && c === 4) {
         ctx.fillStyle = "#6e3830"; ctx.fillRect(sx + 9, sy + 0, 5, 7);
         ctx.fillStyle = "#985040"; ctx.fillRect(sx + 10, sy + 1, 3, 2);
@@ -2084,29 +2163,35 @@ function drawTile(code, sx, sy, mapId, col, row) {
       }
       break;
     }
-    case "h": { // House cream wall with foundation & warm glowing window
+    case "h": { // House cream wall with side-wall trim, foundation, drop shadow & glowing window
       ctx.fillStyle = "#e8dcc0"; ctx.fillRect(sx, sy, 16, 16);
-      ctx.fillStyle = "#c0b090"; ctx.fillRect(sx, sy, 16, 2);
-      // Stone foundation + contact shadow
-      ctx.fillStyle = "#8c8478"; ctx.fillRect(sx, sy + 13, 16, 3);
-      ctx.fillStyle = "#686258"; ctx.fillRect(sx, sy + 15, 16, 1);
+      ctx.fillStyle = "#b8a684"; ctx.fillRect(sx, sy, 16, 2); // eave shadow
+      if (mapId === "town" && c === 2) { ctx.fillStyle = "#98886c"; ctx.fillRect(sx, sy, 2, 16); }
+      if (mapId === "town" && c === 4) { ctx.fillStyle = "#98886c"; ctx.fillRect(sx + 14, sy, 2, 16); }
+      // Stone foundation + drop shadow
+      ctx.fillStyle = "#8c8478"; ctx.fillRect(sx, sy + 12, 16, 3);
+      ctx.fillStyle = "#524c44"; ctx.fillRect(sx, sy + 15, 16, 1);
       // Window frame & glass (matches interior night/evening/rain glow)
-      ctx.fillStyle = "#403428"; ctx.fillRect(sx + 3, sy + 4, 10, 8);
+      ctx.fillStyle = "#403428"; ctx.fillRect(sx + 3, sy + 4, 10, 7);
       ctx.fillStyle = isLit ? "#f8d468" : (wth === "cloudy" ? "#8ca0b4" : "#80c4ec");
-      ctx.fillRect(sx + 4, sy + 5, 8, 6);
-      ctx.fillStyle = "#f4eee0"; ctx.fillRect(sx + 7, sy + 5, 2, 6);
-      ctx.fillStyle = "#6e5038"; ctx.fillRect(sx + 3, sy + 11, 10, 1);
+      ctx.fillRect(sx + 4, sy + 5, 8, 5);
+      ctx.fillStyle = "#f4eee0"; ctx.fillRect(sx + 7, sy + 5, 2, 5);
+      ctx.fillStyle = "#6e5038"; ctx.fillRect(sx + 3, sy + 10, 10, 1);
+      // Tiny window flower sill accent
+      ctx.fillStyle = "#2d7438"; ctx.fillRect(sx + 4, sy + 11, 8, 1);
+      ctx.fillStyle = "#e84858"; ctx.fillRect(sx + 5, sy + 11, 2, 1); ctx.fillRect(sx + 9, sy + 11, 2, 1);
       break;
     }
     case "H": { // Single centered House front door + porch + steps + warm lantern
       ctx.fillStyle = "#e8dcc0"; ctx.fillRect(sx, sy, 16, 16);
-      ctx.fillStyle = "#c0b090"; ctx.fillRect(sx, sy, 16, 2);
-      ctx.fillStyle = "#8c8478"; ctx.fillRect(sx, sy + 13, 16, 3); // porch step
-      ctx.fillStyle = "#b0a898"; ctx.fillRect(sx + 1, sy + 14, 14, 2);
-      ctx.fillStyle = "#623a1c"; ctx.fillRect(sx + 3, sy + 2, 10, 12);
-      ctx.fillStyle = "#8c562c"; ctx.fillRect(sx + 4, sy + 3, 8, 10);
+      ctx.fillStyle = "#b8a684"; ctx.fillRect(sx, sy, 16, 2);
+      ctx.fillStyle = "#8c8478"; ctx.fillRect(sx, sy + 12, 16, 3); // porch step
+      ctx.fillStyle = "#b0a898"; ctx.fillRect(sx + 1, sy + 13, 14, 2);
+      ctx.fillStyle = "#524c44"; ctx.fillRect(sx, sy + 15, 16, 1);
+      ctx.fillStyle = "#623a1c"; ctx.fillRect(sx + 3, sy + 2, 10, 11);
+      ctx.fillStyle = "#8c562c"; ctx.fillRect(sx + 4, sy + 3, 8, 9);
       ctx.fillStyle = isLit ? "#ffe070" : "#b8d8e8"; ctx.fillRect(sx + 6, sy + 4, 4, 3);
-      ctx.fillStyle = "#f8d850"; ctx.fillRect(sx + 10, sy + 9, 2, 1);
+      ctx.fillStyle = "#f8d850"; ctx.fillRect(sx + 10, sy + 8, 2, 1);
       // Warm porch sconce beside door
       ctx.fillStyle = isLit ? "#ffe878" : "#d0c8b0"; ctx.fillRect(sx + 1, sy + 5, 2, 2);
       break;
@@ -2114,29 +2199,38 @@ function drawTile(code, sx, sy, mapId, col, row) {
 
     // Gas Station exterior (white canopy + red stripe + glass storefront + right OPEN door)
     case "g": {
-      ctx.fillStyle = "#f0f0ea"; ctx.fillRect(sx, sy, 16, 16);
-      ctx.fillStyle = "#c82828"; ctx.fillRect(sx, sy + 1, 16, 3);
+      ctx.fillStyle = "#dcdcd4"; ctx.fillRect(sx, sy, 16, 16);
+      ctx.fillStyle = "#b8b8b0"; ctx.fillRect(sx, sy, 16, 2);
+      ctx.fillStyle = "#c82828"; ctx.fillRect(sx, sy + 2, 16, 2);
       ctx.fillStyle = "#f8f8f4"; ctx.fillRect(sx, sy + 4, 16, 8); // solid white sign band!
       ctx.fillStyle = "#c82828"; ctx.fillRect(sx, sy + 12, 16, 2);
-      ctx.fillStyle = "#5a5c64"; ctx.fillRect(sx, sy + 14, 16, 2); // canopy overhang shadow
+      ctx.fillStyle = "#52545c"; ctx.fillRect(sx, sy + 14, 16, 2); // canopy overhang shadow
+      if (mapId === "town" && c === 21) { ctx.fillStyle = "#6c6e76"; ctx.fillRect(sx, sy, 1, 16); }
+      if (mapId === "town" && c === 26) { ctx.fillStyle = "#6c6e76"; ctx.fillRect(sx + 15, sy, 1, 16); }
       break;
     }
-    case "q": { // Gas lit storefront glass window
+    case "q": { // Gas lit storefront glass window with concrete curb & shadow
       ctx.fillStyle = "#d8dce0"; ctx.fillRect(sx, sy, 16, 16);
-      ctx.fillStyle = "#787c86"; ctx.fillRect(sx, sy + 13, 16, 3); // concrete curb
-      ctx.fillStyle = "#303848"; ctx.fillRect(sx + 1, sy + 3, 14, 9);
+      ctx.fillStyle = "#a8aeb6"; ctx.fillRect(sx, sy, 16, 2); // overhang shadow
+      if (mapId === "town" && c === 21) { ctx.fillStyle = "#888e96"; ctx.fillRect(sx, sy, 2, 16); }
+      if (mapId === "town" && c === 26) { ctx.fillStyle = "#888e96"; ctx.fillRect(sx + 14, sy, 2, 16); }
+      ctx.fillStyle = "#787c86"; ctx.fillRect(sx, sy + 12, 16, 3); // concrete curb
+      ctx.fillStyle = "#484c54"; ctx.fillRect(sx, sy + 15, 16, 1);
+      ctx.fillStyle = "#303848"; ctx.fillRect(sx + 1, sy + 3, 14, 8);
       ctx.fillStyle = isLit ? "#f8e48c" : (wth === "cloudy" ? "#98aeb8" : "#8ed0ec");
-      ctx.fillRect(sx + 2, sy + 4, 12, 7);
+      ctx.fillRect(sx + 2, sy + 4, 12, 6);
       // Interior shelf silhouettes seen through glass
       ctx.fillStyle = isLit ? "#d09c48" : "#4c8098";
-      ctx.fillRect(sx + 3, sy + 7, 4, 3); ctx.fillRect(sx + 9, sy + 6, 4, 4);
+      ctx.fillRect(sx + 3, sy + 6, 4, 3); ctx.fillRect(sx + 9, sy + 5, 4, 4);
       break;
     }
     case "G": { // Gas right-side glass entrance door + OPEN sign
       ctx.fillStyle = "#d8dce0"; ctx.fillRect(sx, sy, 16, 16);
-      ctx.fillStyle = "#787c86"; ctx.fillRect(sx, sy + 13, 16, 3);
-      ctx.fillStyle = "#1c3448"; ctx.fillRect(sx + 2, sy + 1, 12, 14);
-      ctx.fillStyle = isLit ? "#bce8ff" : "#78c8e8"; ctx.fillRect(sx + 3, sy + 2, 10, 12);
+      ctx.fillStyle = "#a8aeb6"; ctx.fillRect(sx, sy, 16, 2);
+      ctx.fillStyle = "#787c86"; ctx.fillRect(sx, sy + 12, 16, 3);
+      ctx.fillStyle = "#484c54"; ctx.fillRect(sx, sy + 15, 16, 1);
+      ctx.fillStyle = "#1c3448"; ctx.fillRect(sx + 2, sy + 2, 12, 12);
+      ctx.fillStyle = isLit ? "#bce8ff" : "#78c8e8"; ctx.fillRect(sx + 3, sy + 3, 10, 10);
       // Tiny OPEN sign badge
       ctx.fillStyle = "#c82428"; ctx.fillRect(sx + 4, sy + 4, 8, 4);
       ctx.fillStyle = "#ffffff"; ctx.fillRect(sx + 5, sy + 5, 6, 2);
@@ -2144,7 +2238,7 @@ function drawTile(code, sx, sy, mapId, col, row) {
       break;
     }
     case "P": { // Fuel pump on concrete forecourt slab with contact shadow
-      ctx.fillStyle = "#7c7e88"; ctx.fillRect(sx, sy, 16, 16);
+      ctx.fillStyle = "#8a8c96"; ctx.fillRect(sx, sy, 16, 16);
       drawShadowStrip(sx + 2, sy + 12, 12, 3, 0.34);
       ctx.fillStyle = "#c42428"; ctx.fillRect(sx + 4, sy + 2, 8, 12);
       ctx.fillStyle = "#f4f4ee"; ctx.fillRect(sx + 5, sy + 3, 6, 4);
@@ -2263,7 +2357,7 @@ function drawTile(code, sx, sy, mapId, col, row) {
       ctx.fillStyle = period === "night" ? "#182858" : period === "evening" ? "#e88038" : period === "morning" ? "#f8c8a0" : (wet ? "#4c6282" : wth === "cloudy" ? "#98a8b8" : "#78c8f8");
       ctx.fillRect(sx + 3, sy + 5, 10, 7);
       // Curtains flanking the glass
-      ctx.fillStyle = "#b84c52";
+      ctx.fillStyle = mapId === "diner" ? "#b82830" : "#b84444";
       ctx.fillRect(sx + 2, sy + 4, 2, 8); ctx.fillRect(sx + 12, sy + 4, 2, 8);
       ctx.fillStyle = "#f4f0e8"; ctx.fillRect(sx + 7, sy + 5, 2, 7);
       if (period === "night" && !wet) { ctx.fillStyle = "#fff8b0"; ctx.fillRect(sx + 4, sy + 6, 2, 2); }
@@ -2298,7 +2392,7 @@ function drawTile(code, sx, sy, mapId, col, row) {
       ctx.fillStyle = "#24242c"; ctx.fillRect(sx + 4, sy + 10, 8, 2);
       break;
     }
-    case "o": { // Home kitchen counter with stove/sink detail & shadow
+    case "o": { // Home kitchen counter with stove/sink detail & shadow (toaster hides if pawned!)
       drawTile(":", sx, sy, mapId, c, r);
       drawShadowStrip(sx, sy + 13, 16, 3, 0.28);
       ctx.fillStyle = "#5c3e26"; ctx.fillRect(sx, sy + 4, 16, 10);
@@ -2308,14 +2402,20 @@ function drawTile(code, sx, sy, mapId, col, row) {
         ctx.fillStyle = "#7898b0"; ctx.fillRect(sx + 4, sy + 3, 8, 2);
         ctx.fillStyle = "#c0c8d0"; ctx.fillRect(sx + 7, sy + 1, 2, 2);
       } else {
-        // Kettle/cutting board
-        ctx.fillStyle = "#b85040"; ctx.fillRect(sx + 4, sy + 2, 5, 3);
-        ctx.fillStyle = "#e8e8e0"; ctx.fillRect(sx + 10, sy + 2, 3, 2);
+        // Toaster sits on right counter until pawned
+        if (mapId === "home" && !isHomeItemGone("toaster")) {
+          ctx.fillStyle = "#c8d0d8"; ctx.fillRect(sx + 4, sy + 1, 6, 4);
+          ctx.fillStyle = "#485058"; ctx.fillRect(sx + 5, sy + 2, 4, 1);
+          ctx.fillStyle = "#e8e8e0"; ctx.fillRect(sx + 11, sy + 2, 3, 2);
+        } else {
+          ctx.fillStyle = "#e8e8e0"; ctx.fillRect(sx + 10, sy + 2, 3, 2);
+        }
       }
       break;
     }
-    case "j": { // Home bookshelf with colorful books & shadow
-      drawTile("_", sx, sy, mapId, c, r);
+    case "j": { // Home bookshelf (disappears when pawned!)
+      drawTile(mapId === "loans" ? "+" : "_", sx, sy, mapId, c, r);
+      if (mapId === "home" && c === 1 && r === 6 && isHomeItemGone("books")) break;
       drawShadowStrip(sx + 1, sy + 13, 14, 3, 0.28);
       ctx.fillStyle = "#54341e"; ctx.fillRect(sx + 1, sy + 1, 14, 13);
       ctx.fillStyle = "#342012"; ctx.fillRect(sx + 2, sy + 3, 12, 4); ctx.fillRect(sx + 2, sy + 8, 12, 4);
@@ -2326,16 +2426,37 @@ function drawTile(code, sx, sy, mapId, col, row) {
       ctx.fillStyle = "#c87830"; ctx.fillRect(sx + 8, sy + 8, 3, 4);
       break;
     }
-    case "t": { // Table / coffee table with shadow
-      drawTile("_", sx, sy, mapId, c, r);
-      drawShadowStrip(sx + 2, sy + 12, 12, 3, 0.28);
-      ctx.fillStyle = "#583820"; ctx.fillRect(sx + 2, sy + 4, 12, 9);
-      ctx.fillStyle = "#a07040"; ctx.fillRect(sx + 3, sy + 5, 10, 5);
-      ctx.fillStyle = "#f0ece0"; ctx.fillRect(sx + 5, sy + 6, 3, 2);
+    case "t": { // Table / coffee table — high-contrast dark walnut & deep teal in diner with plates & cups
+      drawTile(mapId === "diner" ? "+" : "_", sx, sy, mapId, c, r);
+      drawShadowStrip(sx + 1, sy + 13, 14, 3, 0.30);
+      if (mapId === "diner") {
+        // Solid deep-teal tabletop with lighter cream/brass edge trim & dark wood legs
+        ctx.fillStyle = "#3a2216"; ctx.fillRect(sx + 1, sy + 10, 14, 4);
+        ctx.fillStyle = "#163b40"; ctx.fillRect(sx, sy + 2, 16, 9);
+        ctx.fillStyle = "#1f5458"; ctx.fillRect(sx + 1, sy + 3, 14, 7);
+        ctx.fillStyle = "#e8dcc2"; // light rim trim matching booth chrome/edge
+        ctx.fillRect(sx, sy + 2, 16, 1);
+        ctx.fillRect(sx, sy + 10, 16, 1);
+        // White plates, forks & coffee cups on diner booth tables
+        ctx.fillStyle = "#f8f4ea";
+        ctx.fillRect(sx + 2, sy + 4, 4, 4);
+        ctx.fillRect(sx + 10, sy + 4, 4, 4);
+        ctx.fillStyle = "#b87838"; // toast/burger accent
+        ctx.fillRect(sx + 3, sy + 5, 2, 2);
+        ctx.fillStyle = "#d84848"; // red mug accent
+        ctx.fillRect(sx + 11, sy + 5, 2, 2);
+        ctx.fillStyle = "#6c4830";
+        ctx.fillRect(sx + 7, sy + 6, 2, 2); // napkin/shaker
+      } else {
+        ctx.fillStyle = "#583820"; ctx.fillRect(sx + 2, sy + 4, 12, 9);
+        ctx.fillStyle = "#a07040"; ctx.fillRect(sx + 3, sy + 5, 10, 5);
+        ctx.fillStyle = "#f0ece0"; ctx.fillRect(sx + 5, sy + 6, 3, 2);
+      }
       break;
     }
-    case "S": { // Sofa with cushions & shadow
+    case "S": { // Sofa (disappears when pawned!)
       drawTile("_", sx, sy, mapId, c, r);
+      if (mapId === "home" && isHomeItemGone("couch")) break;
       drawShadowStrip(sx + 1, sy + 12, 14, 3, 0.30);
       ctx.fillStyle = "#284068"; ctx.fillRect(sx + 1, sy + 4, 14, 10);
       ctx.fillStyle = "#4a74b0"; ctx.fillRect(sx + 2, sy + 5, 5, 4); ctx.fillRect(sx + 9, sy + 5, 5, 4);
@@ -2343,8 +2464,9 @@ function drawTile(code, sx, sy, mapId, col, row) {
       ctx.fillStyle = "#d86060"; ctx.fillRect(sx + 3, sy + 5, 2, 2); // throw pillow
       break;
     }
-    case "V": { // TV with animated static/program & shadow
+    case "V": { // TV (disappears when pawned! Console sits on shelf when not pawned)
       drawTile("_", sx, sy, mapId, c, r);
+      if (mapId === "home" && isHomeItemGone("tv")) break;
       drawShadowStrip(sx + 2, sy + 13, 12, 3, 0.30);
       ctx.fillStyle = "#483020"; ctx.fillRect(sx + 2, sy + 8, 12, 6);
       ctx.fillStyle = "#1c1c24"; ctx.fillRect(sx + 2, sy + 1, 12, 9);
@@ -2355,10 +2477,15 @@ function drawTile(code, sx, sy, mapId, col, row) {
         ctx.fillRect(sx + 4 + pulse * 3, sy + 3, 3, 2);
         ctx.fillRect(sx + 8 - pulse * 2, sy + 6, 3, 1);
       }
+      if (mapId === "home" && !isHomeItemGone("console")) {
+        ctx.fillStyle = "#2c3448"; ctx.fillRect(sx + 4, sy + 10, 6, 3);
+        ctx.fillStyle = "#e84858"; ctx.fillRect(sx + 9, sy + 11, 1, 1);
+      }
       break;
     }
-    case "y": { // Potted plant with contact shadow
-      drawTile(isFloor ? "X" : "_", sx, sy, mapId, c, r);
+    case "y": { // Potted plant (parlor plant at 7,6 disappears when pawned!)
+      drawTile(isFloor ? "X" : (mapId === "loans" ? "+" : "_"), sx, sy, mapId, c, r);
+      if (mapId === "home" && c === 7 && r === 6 && isHomeItemGone("plant")) break;
       drawShadowStrip(sx + 4, sy + 13, 8, 3, 0.28);
       ctx.fillStyle = "#904828"; ctx.fillRect(sx + 5, sy + 10, 6, 5);
       ctx.fillStyle = "#1c5e24"; ctx.fillRect(sx + 3, sy + 3, 10, 8);
@@ -2367,10 +2494,10 @@ function drawTile(code, sx, sy, mapId, col, row) {
       break;
     }
     case "D": { // Exit mat
-      ctx.fillStyle = isFloor ? fl.carpetA : (mapId === "gas" ? "#d4d8d4" : "#b88852");
+      ctx.fillStyle = isFloor ? fl.carpetA : (mapId === "gas" ? "#d4d8d4" : (mapId === "diner" ? "#e8dec6" : (mapId === "loans" ? "#545864" : "#b88852")));
       ctx.fillRect(sx, sy, 16, 16);
-      ctx.fillStyle = "#a8302c"; ctx.fillRect(sx + 2, sy + 9, 12, 6);
-      ctx.fillStyle = "#f0d068"; ctx.fillRect(sx + 5, sy + 12, 6, 2);
+      ctx.fillStyle = mapId === "loans" ? "#282c34" : "#a8302c"; ctx.fillRect(sx + 2, sy + 9, 12, 6);
+      ctx.fillStyle = mapId === "loans" ? "#a0a8b4" : "#f0d068"; ctx.fillRect(sx + 5, sy + 12, 6, 2);
       break;
     }
 
@@ -2380,13 +2507,21 @@ function drawTile(code, sx, sy, mapId, col, row) {
       ctx.fillStyle = "#c0c8c8"; ctx.fillRect(sx, sy, 8, 8); ctx.fillRect(sx + 8, sy + 8, 8, 8);
       break;
     }
-    case "K": { // Gas interior wall with posters & stripe
-      ctx.fillStyle = "#e8ece8"; ctx.fillRect(sx, sy, 16, 16);
-      ctx.fillStyle = "#c82828"; ctx.fillRect(sx, sy + 12, 16, 2);
-      ctx.fillStyle = "#2880a8"; ctx.fillRect(sx, sy + 14, 16, 2);
-      if (mapId === "gas" && r === 0 && (c === 6 || c === 8)) {
-        ctx.fillStyle = c === 6 ? "#e8b838" : "#2878c0"; ctx.fillRect(sx + 3, sy + 3, 10, 7);
-        ctx.fillStyle = "#f8f8f0"; ctx.fillRect(sx + 5, sy + 5, 6, 2);
+    case "K": { // Gas interior wall (blue/red) or warm Diner cream paneling (red accent)
+      if (mapId === "diner") {
+        ctx.fillStyle = "#f2ead8"; ctx.fillRect(sx, sy, 16, 16);
+        ctx.fillStyle = "#c8b494"; ctx.fillRect(sx, sy, 16, 2); // ceiling crown
+        ctx.fillStyle = "#d4c0a0"; ctx.fillRect(sx, sy + 10, 16, 6); // wainscot
+        ctx.fillStyle = "#b82830"; ctx.fillRect(sx, sy + 11, 16, 2); // subtle red trim accent
+        ctx.fillStyle = "#8a7054"; ctx.fillRect(sx, sy + 15, 16, 1);
+      } else {
+        ctx.fillStyle = "#e8ece8"; ctx.fillRect(sx, sy, 16, 16);
+        ctx.fillStyle = "#c82828"; ctx.fillRect(sx, sy + 12, 16, 2);
+        ctx.fillStyle = "#2880a8"; ctx.fillRect(sx, sy + 14, 16, 2);
+        if (mapId === "gas" && r === 0 && (c === 6 || c === 8)) {
+          ctx.fillStyle = c === 6 ? "#e8b838" : "#2878c0"; ctx.fillRect(sx + 3, sy + 3, 10, 7);
+          ctx.fillStyle = "#f8f8f0"; ctx.fillRect(sx + 5, sy + 5, 6, 2);
+        }
       }
       break;
     }
@@ -2431,14 +2566,44 @@ function drawTile(code, sx, sy, mapId, col, row) {
       ctx.fillRect(sx + 3, sy + 11, 3, 1); ctx.fillRect(sx + 10, sy + 11, 3, 1);
       break;
     }
-    case "M": { // Gas counter with register & shadow
-      drawTile("l", sx, sy, mapId, c, r);
-      drawShadowStrip(sx, sy + 13, 16, 3, 0.25);
-      ctx.fillStyle = "#4c5460"; ctx.fillRect(sx, sy + 3, 16, 11);
-      ctx.fillStyle = "#d8d0c0"; ctx.fillRect(sx, sy + 2, 16, 4);
-      if (r === 2) {
-        ctx.fillStyle = "#282830"; ctx.fillRect(sx + 4, sy + 0, 7, 5);
-        ctx.fillStyle = "#88f0a0"; ctx.fillRect(sx + 5, sy + 1, 4, 2);
+    case "M": { // Gas / Diner counter — high-contrast deep teal top with lighter brass/cream edge & stools
+      drawTile(mapId === "diner" ? "+" : "l", sx, sy, mapId, c, r);
+      drawShadowStrip(sx, sy + 13, 16, 3, 0.28);
+      if (mapId === "diner") {
+        // Dark walnut lower base + red accent stripe + high-contrast deep teal countertop
+        ctx.fillStyle = "#3a2216"; ctx.fillRect(sx, sy + 5, 16, 7);
+        ctx.fillStyle = "#b82830"; ctx.fillRect(sx, sy + 7, 16, 1);
+        ctx.fillStyle = "#163b40"; ctx.fillRect(sx, sy + 1, 16, 5);
+        ctx.fillStyle = "#1f5458"; ctx.fillRect(sx, sy + 2, 16, 3);
+        ctx.fillStyle = "#e8dcc2"; ctx.fillRect(sx, sy + 1, 16, 1); ctx.fillRect(sx, sy + 5, 16, 1);
+        // Classic chrome/red counter stool centered on each counter tile
+        ctx.fillStyle = "#7a828c"; ctx.fillRect(sx + 7, sy + 11, 2, 4);
+        ctx.fillStyle = "#484c56"; ctx.fillRect(sx + 5, sy + 14, 6, 1);
+        ctx.fillStyle = "#781820"; ctx.fillRect(sx + 4, sy + 9, 8, 3);
+        ctx.fillStyle = "#d0343c"; ctx.fillRect(sx + 5, sy + 9, 6, 2);
+        if (c === 9) {
+          // Brass/dark cash register at waitress station
+          ctx.fillStyle = "#22242c"; ctx.fillRect(sx + 4, sy - 1, 7, 5);
+          ctx.fillStyle = "#88f0a0"; ctx.fillRect(sx + 5, sy, 4, 2);
+        } else if (c === 4 || c === 8) {
+          // Tiny coffee cup & plate right in front of counter patrons!
+          ctx.fillStyle = "#f8f4ea"; ctx.fillRect(sx + 3, sy + 2, 4, 3);
+          ctx.fillStyle = "#c83838"; ctx.fillRect(sx + 9, sy + 2, 2, 3);
+        } else if (c === 6) {
+          // Plated pass dish waiting for waitress!
+          ctx.fillStyle = "#f8f4ea"; ctx.fillRect(sx + 5, sy + 2, 6, 3);
+          ctx.fillStyle = "#c88838"; ctx.fillRect(sx + 6, sy + 3, 4, 1);
+        } else if (c === 3) {
+          ctx.fillStyle = "#d83838"; ctx.fillRect(sx + 4, sy + 1, 3, 3);
+          ctx.fillStyle = "#f4f0e0"; ctx.fillRect(sx + 8, sy + 1, 3, 3);
+        }
+      } else {
+        ctx.fillStyle = "#4c5460"; ctx.fillRect(sx, sy + 3, 16, 11);
+        ctx.fillStyle = "#d8d0c0"; ctx.fillRect(sx, sy + 2, 16, 4);
+        if (r === 2) {
+          ctx.fillStyle = "#282830"; ctx.fillRect(sx + 4, sy + 0, 7, 5);
+          ctx.fillStyle = "#88f0a0"; ctx.fillRect(sx + 5, sy + 1, 4, 2);
+        }
       }
       break;
     }
@@ -2502,8 +2667,8 @@ function drawTile(code, sx, sy, mapId, col, row) {
       if (c === 6) ctx.fillRect(sx + 14, sy + 7, 2, 3);
       break;
     }
-    case "$": { // Warm oak cashier counter with brass trim & ledger tray
-      drawTile("X", sx, sy, mapId, c, r);
+    case "$": { // Warm oak cashier / pawn counter with brass trim & ledger tray
+      drawTile(mapId === "pawn" ? "_" : "X", sx, sy, mapId, c, r);
       drawShadowStrip(sx, sy + 13, 16, 3, 0.30);
       ctx.fillStyle = "#6e421e"; ctx.fillRect(sx, sy + 3, 16, 11);
       ctx.fillStyle = "#a87038"; ctx.fillRect(sx, sy + 2, 16, 4);
@@ -2623,6 +2788,375 @@ function drawTile(code, sx, sy, mapId, col, row) {
       ctx.fillStyle = "#c82028"; ctx.fillRect(sx + 5, sy + 7, 1, 2);
       ctx.fillStyle = "#2848a8"; ctx.fillRect(sx + 10, sy + 7, 1, 2);
       break;
+
+    // --- PAWN SHOP EXTERIOR (shingled roof + gold band, side trim, display silhouettes) ---
+    case "A": { // Pawn roof + eaves + solid gold sign band
+      ctx.fillStyle = "#52384c"; ctx.fillRect(sx, sy, 16, 16);
+      ctx.fillStyle = "#342032"; ctx.fillRect(sx, sy, 16, 2);
+      ctx.fillStyle = "#6c4c64";
+      ctx.fillRect(sx + 2, sy + 2, 5, 1); ctx.fillRect(sx + 9, sy + 2, 5, 1);
+      if (mapId === "town" && c === 2) { ctx.fillStyle = "#281824"; ctx.fillRect(sx, sy, 2, 16); }
+      if (mapId === "town" && c === 5) { ctx.fillStyle = "#281824"; ctx.fillRect(sx + 14, sy, 2, 16); }
+      ctx.fillStyle = "#f0c848"; ctx.fillRect(sx, sy + 4, 16, 8);
+      ctx.fillStyle = "#c89820"; ctx.fillRect(sx, sy + 11, 16, 1);
+      ctx.fillStyle = "#381c30"; ctx.fillRect(sx, sy + 12, 16, 2);
+      ctx.fillStyle = "#281824"; ctx.fillRect(sx, sy + 14, 16, 2); // overhanging eave shadow
+      break;
+    }
+    case "F": { // Pawn stone wall + side trim + display window (guitar, jewelry, TV silhouettes)
+      ctx.fillStyle = "#d8ccb4"; ctx.fillRect(sx, sy, 16, 16);
+      ctx.fillStyle = "#a89880"; ctx.fillRect(sx, sy, 16, 2); // eave shadow
+      if (mapId === "town" && c === 2) { ctx.fillStyle = "#988874"; ctx.fillRect(sx, sy, 2, 16); }
+      ctx.fillStyle = "#7c7264"; ctx.fillRect(sx, sy + 12, 16, 3); // stone foundation
+      ctx.fillStyle = "#484038"; ctx.fillRect(sx, sy + 15, 16, 1); // drop shadow
+      ctx.fillStyle = "#2c2428"; ctx.fillRect(sx + 1, sy + 3, 14, 8);
+      ctx.fillStyle = isLit ? "#f8e090" : "#647c94"; ctx.fillRect(sx + 2, sy + 4, 12, 6);
+      if (c === 2) {
+        // Acoustic guitar silhouette
+        ctx.fillStyle = "#a06428"; ctx.fillRect(sx + 4, sy + 7, 4, 3); ctx.fillRect(sx + 5, sy + 4, 2, 4);
+        ctx.fillStyle = "#e8c860"; ctx.fillRect(sx + 10, sy + 5, 3, 4);
+      } else if (c === 3) {
+        // Sparkling jewelry / diamond ring display
+        ctx.fillStyle = "#78e8ff"; ctx.fillRect(sx + 4, sy + 5, 3, 3);
+        ctx.fillStyle = "#fff8d0"; ctx.fillRect(sx + 5, sy + 5, 1, 1);
+        ctx.fillStyle = "#ffe048"; ctx.fillRect(sx + 9, sy + 7, 4, 2);
+        ctx.fillStyle = "#e84858"; ctx.fillRect(sx + 10, sy + 6, 2, 1);
+      } else {
+        // Retro TV silhouette
+        ctx.fillStyle = "#24242c"; ctx.fillRect(sx + 3, sy + 5, 6, 5);
+        ctx.fillStyle = isLit ? "#88d8f8" : "#406888"; ctx.fillRect(sx + 4, sy + 6, 4, 3);
+        ctx.fillStyle = "#e8c848"; ctx.fillRect(sx + 10, sy + 7, 3, 3);
+      }
+      break;
+    }
+    case "I": { // Pawn wooden door + stone step + side trim
+      ctx.fillStyle = "#d8ccb4"; ctx.fillRect(sx, sy, 16, 16);
+      ctx.fillStyle = "#a89880"; ctx.fillRect(sx, sy, 16, 2);
+      if (mapId === "town" && c === 5) { ctx.fillStyle = "#988874"; ctx.fillRect(sx + 14, sy, 2, 16); }
+      ctx.fillStyle = "#7c7264"; ctx.fillRect(sx, sy + 12, 16, 3);
+      ctx.fillStyle = "#484038"; ctx.fillRect(sx, sy + 15, 16, 1);
+      ctx.fillStyle = "#4c301c"; ctx.fillRect(sx + 3, sy + 2, 10, 11);
+      ctx.fillStyle = "#784c28"; ctx.fillRect(sx + 4, sy + 3, 8, 9);
+      ctx.fillStyle = "#f0c848"; ctx.fillRect(sx + 10, sy + 8, 2, 2);
+      ctx.fillStyle = isLit ? "#ffe080" : "#c0d0d8"; ctx.fillRect(sx + 5, sy + 4, 6, 3);
+      break;
+    }
+
+    // --- LOANS OFFICE EXTERIOR (plain dark shingled roof, blinds in windows, door sconce) ---
+    case "N": { // Loans roof + eaves + plain pale stone sign band
+      ctx.fillStyle = "#444854"; ctx.fillRect(sx, sy, 16, 16);
+      ctx.fillStyle = "#2c303a"; ctx.fillRect(sx, sy, 16, 2);
+      ctx.fillStyle = "#565a68";
+      ctx.fillRect(sx + 2, sy + 2, 4, 1); ctx.fillRect(sx + 10, sy + 2, 4, 1);
+      if (mapId === "town" && c === 3) { ctx.fillStyle = "#242830"; ctx.fillRect(sx, sy, 2, 16); }
+      if (mapId === "town" && c === 6) { ctx.fillStyle = "#242830"; ctx.fillRect(sx + 14, sy, 2, 16); }
+      ctx.fillStyle = "#dcd8cc"; ctx.fillRect(sx, sy + 4, 16, 8);
+      ctx.fillStyle = "#343842"; ctx.fillRect(sx, sy + 12, 16, 2);
+      ctx.fillStyle = "#22242c"; ctx.fillRect(sx, sy + 14, 16, 2); // overhanging eave shadow
+      break;
+    }
+    case "Y": { // Loans gray wall + side trim + foundation + venetian blinds window
+      ctx.fillStyle = "#a49e94"; ctx.fillRect(sx, sy, 16, 16);
+      ctx.fillStyle = "#7c766e"; ctx.fillRect(sx, sy, 16, 2);
+      if (mapId === "town" && c === 3) { ctx.fillStyle = "#6c6660"; ctx.fillRect(sx, sy, 2, 16); }
+      ctx.fillStyle = "#5c5a56"; ctx.fillRect(sx, sy + 12, 16, 3);
+      ctx.fillStyle = "#383634"; ctx.fillRect(sx, sy + 15, 16, 1);
+      ctx.fillStyle = "#282830"; ctx.fillRect(sx + 3, sy + 3, 10, 8);
+      ctx.fillStyle = isLit ? "#9c8856" : "#444a58"; ctx.fillRect(sx + 4, sy + 4, 8, 6);
+      // Horizontal blinds slats
+      ctx.fillStyle = isLit ? "#64583c" : "#2e323e";
+      ctx.fillRect(sx + 4, sy + 5, 8, 1); ctx.fillRect(sx + 4, sy + 7, 8, 1); ctx.fillRect(sx + 4, sy + 9, 8, 1);
+      ctx.fillStyle = "#706a60"; ctx.fillRect(sx + 3, sy + 11, 10, 1);
+      break;
+    }
+    case "Z": { // Loans dark steel/wood door + side trim + warm sconce beside door
+      ctx.fillStyle = "#a49e94"; ctx.fillRect(sx, sy, 16, 16);
+      ctx.fillStyle = "#7c766e"; ctx.fillRect(sx, sy, 16, 2);
+      if (mapId === "town" && c === 6) { ctx.fillStyle = "#6c6660"; ctx.fillRect(sx + 14, sy, 2, 16); }
+      ctx.fillStyle = "#5c5a56"; ctx.fillRect(sx, sy + 12, 16, 3);
+      ctx.fillStyle = "#383634"; ctx.fillRect(sx, sy + 15, 16, 1);
+      ctx.fillStyle = "#24242c"; ctx.fillRect(sx + 3, sy + 2, 10, 11);
+      ctx.fillStyle = "#444048"; ctx.fillRect(sx + 4, sy + 3, 8, 9);
+      ctx.fillStyle = "#b8b4a8"; ctx.fillRect(sx + 10, sy + 8, 2, 1);
+      // Dim brass sconce beside door
+      ctx.fillStyle = isLit ? "#f8d880" : "#8c8878"; ctx.fillRect(sx + 13, sy + 4, 2, 2);
+      break;
+    }
+
+    // --- DINER EXTERIOR (red shingled roof, cream sign band, striped awning, warm booth windows & flower boxes) ---
+    case "e": { // Diner retro red roof + eaves + solid cream sign band + striped awning
+      ctx.fillStyle = "#a82428"; ctx.fillRect(sx, sy, 16, 16);
+      ctx.fillStyle = "#741418"; ctx.fillRect(sx, sy, 16, 2);
+      ctx.fillStyle = "#cc383c";
+      ctx.fillRect(sx + 2, sy + 2, 5, 1); ctx.fillRect(sx + 9, sy + 2, 5, 1);
+      if (mapId === "town" && c === 21) { ctx.fillStyle = "#581014"; ctx.fillRect(sx, sy, 2, 16); }
+      if (mapId === "town" && c === 24) { ctx.fillStyle = "#581014"; ctx.fillRect(sx + 14, sy, 2, 16); }
+      ctx.fillStyle = "#f4f0e4"; ctx.fillRect(sx, sy + 4, 16, 7);
+      // Striped red/cream awning overhang
+      ctx.fillStyle = "#c82828"; ctx.fillRect(sx, sy + 11, 4, 3); ctx.fillRect(sx + 8, sy + 11, 4, 3);
+      ctx.fillStyle = "#f4f0e4"; ctx.fillRect(sx + 4, sy + 11, 4, 3); ctx.fillRect(sx + 12, sy + 11, 4, 3);
+      ctx.fillStyle = "#5c2020"; ctx.fillRect(sx, sy + 14, 16, 2);
+      break;
+    }
+    case "d": { // Diner warm cream wall + glowing booth windows + flower box + shadow
+      ctx.fillStyle = "#f0e6cc"; ctx.fillRect(sx, sy, 16, 16);
+      ctx.fillStyle = "#c4b292"; ctx.fillRect(sx, sy, 16, 2); // awning shadow
+      if (mapId === "town" && c === 24) { ctx.fillStyle = "#a89678"; ctx.fillRect(sx + 14, sy, 2, 16); }
+      ctx.fillStyle = "#a82828"; ctx.fillRect(sx, sy + 12, 16, 2);
+      ctx.fillStyle = "#6c665c"; ctx.fillRect(sx, sy + 14, 16, 2);
+      ctx.fillStyle = "#382820"; ctx.fillRect(sx + 2, sy + 3, 12, 7);
+      ctx.fillStyle = isLit ? "#ffe084" : "#98d8f0"; ctx.fillRect(sx + 3, sy + 4, 10, 5);
+      ctx.fillStyle = "#ffffff"; ctx.fillRect(sx + 4, sy + 5, 2, 2);
+      // Flower box tucked right below booth window
+      ctx.fillStyle = "#684226"; ctx.fillRect(sx + 2, sy + 10, 12, 3);
+      ctx.fillStyle = "#2e7a3a"; ctx.fillRect(sx + 3, sy + 9, 10, 2);
+      ctx.fillStyle = "#f04858"; ctx.fillRect(sx + 4, sy + 9, 2, 1); ctx.fillRect(sx + 10, sy + 9, 2, 1);
+      ctx.fillStyle = "#ffe058"; ctx.fillRect(sx + 7, sy + 9, 2, 1);
+      break;
+    }
+    case "0": { // Diner glass entrance door + side trim
+      ctx.fillStyle = "#f0e6cc"; ctx.fillRect(sx, sy, 16, 16);
+      ctx.fillStyle = "#c4b292"; ctx.fillRect(sx, sy, 16, 2);
+      if (mapId === "town" && c === 21) { ctx.fillStyle = "#a89678"; ctx.fillRect(sx, sy, 2, 16); }
+      ctx.fillStyle = "#6c665c"; ctx.fillRect(sx, sy + 13, 16, 3);
+      ctx.fillStyle = "#382420"; ctx.fillRect(sx + 3, sy + 2, 10, 12);
+      ctx.fillStyle = isLit ? "#ffe498" : "#88d0ec"; ctx.fillRect(sx + 4, sy + 3, 8, 10);
+      ctx.fillStyle = "#e8e8e0"; ctx.fillRect(sx + 10, sy + 8, 1, 3);
+      break;
+    }
+
+    // --- LIVED-IN TOWN PROPS ---
+    case "(": { // Lush rounded GBC shrub / bush on flat grass
+      drawTile(".", sx, sy, mapId, c, r);
+      drawShadowStrip(sx + 2, sy + 12, 12, 3, 0.28);
+      ctx.fillStyle = "#1c4a26";
+      ctx.fillRect(sx + 2, sy + 6, 12, 8); ctx.fillRect(sx + 3, sy + 4, 10, 9);
+      ctx.fillStyle = "#2d7438";
+      ctx.fillRect(sx + 3, sy + 5, 10, 7); ctx.fillRect(sx + 2, sy + 7, 12, 4);
+      ctx.fillStyle = "#52a854";
+      ctx.fillRect(sx + 4, sy + 5, 4, 2); ctx.fillRect(sx + 9, sy + 6, 3, 2);
+      if (hsh === 2 || hsh === 6) {
+        ctx.fillStyle = "#f06880";
+        ctx.fillRect(sx + 5, sy + 8, 2, 2); ctx.fillRect(sx + 10, sy + 9, 1, 1);
+      }
+      break;
+    }
+    case ")": { // Raised timber flower bed / planter box
+      drawTile(".", sx, sy, mapId, c, r);
+      drawShadowStrip(sx + 1, sy + 13, 14, 2, 0.28);
+      ctx.fillStyle = "#4c301c"; ctx.fillRect(sx + 1, sy + 8, 14, 6);
+      ctx.fillStyle = "#7c502c"; ctx.fillRect(sx + 2, sy + 9, 12, 4);
+      ctx.fillStyle = "#245c2a"; ctx.fillRect(sx + 2, sy + 4, 12, 5);
+      ctx.fillStyle = "#449844"; ctx.fillRect(sx + 3, sy + 3, 10, 5);
+      ctx.fillStyle = "#f04858"; ctx.fillRect(sx + 3, sy + 4, 2, 2); ctx.fillRect(sx + 11, sy + 5, 2, 2);
+      ctx.fillStyle = "#ffe048"; ctx.fillRect(sx + 7, sy + 3, 2, 2);
+      ctx.fillStyle = "#f8f4f0"; ctx.fillRect(sx + 5, sy + 6, 2, 1); ctx.fillRect(sx + 9, sy + 3, 1, 1);
+      break;
+    }
+    case "[": { // Low wooden fence — straight aligned rails, corner/end posts
+      drawTile(".", sx, sy, mapId, c, r);
+      const lf = getTileAt(mapId, c - 1, r) === "[";
+      const rt = getTileAt(mapId, c + 1, r) === "[";
+      const up = getTileAt(mapId, c, r - 1) === "[";
+      const dn = getTileAt(mapId, c, r + 1) === "[";
+      const isVertOnly = (up || dn) && !lf && !rt;
+      drawShadowStrip(sx + (isVertOnly ? 5 : 0), sy + 13, isVertOnly ? 6 : 16, 2, 0.22);
+      ctx.fillStyle = "#5c3a20";
+      if (lf) { ctx.fillRect(sx, sy + 6, 8, 2); ctx.fillRect(sx, sy + 10, 8, 2); }
+      if (rt) { ctx.fillRect(sx + 8, sy + 6, 8, 2); ctx.fillRect(sx + 8, sy + 10, 8, 2); }
+      if (up) ctx.fillRect(sx + 6, sy, 4, 8);
+      if (dn) ctx.fillRect(sx + 6, sy + 8, 4, 8);
+      ctx.fillStyle = "#8a5a32";
+      if (lf) { ctx.fillRect(sx, sy + 6, 8, 1); ctx.fillRect(sx, sy + 10, 8, 1); }
+      if (rt) { ctx.fillRect(sx + 8, sy + 6, 8, 1); ctx.fillRect(sx + 8, sy + 10, 8, 1); }
+      if (up) ctx.fillRect(sx + 7, sy, 2, 8);
+      if (dn) ctx.fillRect(sx + 7, sy + 8, 2, 8);
+      // Square post on every tile center for crisp corners & even spacing
+      ctx.fillStyle = "#5c3a20"; ctx.fillRect(sx + 5, sy + 3, 6, 12);
+      ctx.fillStyle = "#8a5a32"; ctx.fillRect(sx + 6, sy + 4, 4, 10);
+      ctx.fillStyle = "#b07c48"; ctx.fillRect(sx + 5, sy + 3, 6, 1);
+      break;
+    }
+    case "]": { // Wooden crates & barrel beside Pawn Shop
+      drawTile(".", sx, sy, mapId, c, r);
+      drawShadowStrip(sx + 1, sy + 13, 14, 3, 0.30);
+      // Barrel left
+      ctx.fillStyle = "#5a361c"; ctx.fillRect(sx + 1, sy + 4, 7, 10);
+      ctx.fillStyle = "#88542c"; ctx.fillRect(sx + 2, sy + 5, 5, 8);
+      ctx.fillStyle = "#343840"; ctx.fillRect(sx + 1, sy + 6, 7, 1); ctx.fillRect(sx + 1, sy + 11, 7, 1);
+      // Crate right
+      ctx.fillStyle = "#704824"; ctx.fillRect(sx + 8, sy + 6, 7, 8);
+      ctx.fillStyle = "#a87440"; ctx.fillRect(sx + 9, sy + 7, 5, 6);
+      ctx.fillStyle = "#5a361c"; ctx.fillRect(sx + 9, sy + 9, 5, 1);
+      break;
+    }
+    case "{": { // Sandwich-board easel (gold Pawn accent west, red Diner menu east)
+      drawTile(".", sx, sy, mapId, c, r);
+      drawShadowStrip(sx + 3, sy + 13, 10, 2, 0.28);
+      ctx.fillStyle = c < 14 ? "#4c301c" : "#681c20";
+      ctx.fillRect(sx + 3, sy + 4, 10, 10);
+      ctx.fillStyle = c < 14 ? "#f0c848" : "#f4eee0";
+      ctx.fillRect(sx + 4, sy + 5, 8, 7);
+      ctx.fillStyle = c < 14 ? "#281824" : "#b82830";
+      ctx.fillRect(sx + 5, sy + 6, 6, 1);
+      ctx.fillRect(sx + 5, sy + 8, 5, 1);
+      ctx.fillRect(sx + 5, sy + 10, 4, 1);
+      ctx.fillStyle = "#3c2818"; ctx.fillRect(sx + 3, sy + 13, 2, 2); ctx.fillRect(sx + 11, sy + 13, 2, 2);
+      break;
+    }
+    case "}": { // Retro diner metal trash can
+      drawTile(".", sx, sy, mapId, c, r);
+      drawShadowStrip(sx + 4, sy + 13, 8, 3, 0.28);
+      ctx.fillStyle = "#5c6470"; ctx.fillRect(sx + 4, sy + 5, 8, 9);
+      ctx.fillStyle = "#8a929e"; ctx.fillRect(sx + 5, sy + 6, 6, 7);
+      ctx.fillStyle = "#383e48"; ctx.fillRect(sx + 3, sy + 3, 10, 3);
+      ctx.fillStyle = "#b82830"; ctx.fillRect(sx + 5, sy + 4, 6, 1);
+      break;
+    }
+    case ";": { // Wooden park bench facing south toward the pond
+      drawTile(".", sx, sy, mapId, c, r);
+      drawShadowStrip(sx + 1, sy + 12, 14, 3, 0.30);
+      ctx.fillStyle = "#303038"; ctx.fillRect(sx + 2, sy + 10, 2, 4); ctx.fillRect(sx + 12, sy + 10, 2, 4);
+      ctx.fillStyle = "#5c381c"; ctx.fillRect(sx + 1, sy + 3, 14, 8);
+      ctx.fillStyle = "#986438"; ctx.fillRect(sx + 2, sy + 4, 12, 2); ctx.fillRect(sx + 2, sy + 8, 12, 2);
+      ctx.fillStyle = "#b8824c"; ctx.fillRect(sx + 2, sy + 4, 12, 1);
+      break;
+    }
+
+    // --- NEW INTERIORS: PAWN, LOANS, DINER ---
+    case "+": { // Calm solid warm cream/tan diner floor (NO checkerboard!) / austere slate loans floor
+      if (mapId === "loans") {
+        ctx.fillStyle = "#545864"; ctx.fillRect(sx, sy, 16, 16);
+        ctx.fillStyle = "#484c58"; ctx.fillRect(sx, sy + 15, 16, 1); ctx.fillRect(sx + 15, sy, 1, 16);
+      } else {
+        ctx.fillStyle = "#e8dec6"; ctx.fillRect(sx, sy, 16, 16);
+        // Very faint tile hairline only (no high-contrast grid or checkerboard)
+        ctx.fillStyle = "#dcd0b4";
+        ctx.fillRect(sx, sy + 15, 16, 1);
+        ctx.fillRect(sx + 15, sy, 1, 16);
+        // Subtle warm border trim along outer perimeter walls
+        if (mapId === "diner") {
+          const mp = MAPS.diner;
+          ctx.fillStyle = "#cbb898";
+          if (r === 1) ctx.fillRect(sx, sy, 16, 2);
+          if (r === mp.h - 2) ctx.fillRect(sx, sy + 14, 16, 2);
+          if (c === 1) ctx.fillRect(sx, sy, 2, 16);
+          if (c === mp.w - 2) ctx.fillRect(sx + 14, sy, 2, 16);
+        }
+      }
+      break;
+    }
+    case "^": { // Working kitchen flat-top grill with stainless hood & animated sizzle/steam puffs
+      ctx.fillStyle = "#6c727c"; ctx.fillRect(sx, sy, 16, 16);
+      ctx.fillStyle = "#98a0ac"; ctx.fillRect(sx, sy, 16, 4); // vent hood
+      ctx.fillStyle = "#3c4048"; ctx.fillRect(sx, sy + 4, 16, 1);
+      ctx.fillStyle = "#242830"; ctx.fillRect(sx + 1, sy + 6, 14, 8); // dark flat-top steel plate
+      ctx.fillStyle = "#484e58"; ctx.fillRect(sx + 2, sy + 7, 12, 6);
+      // Burgers & sizzling bacon on flat-top
+      ctx.fillStyle = "#6e3418"; ctx.fillRect(sx + 3, sy + 8, 4, 3); ctx.fillRect(sx + 9, sy + 9, 4, 3);
+      ctx.fillStyle = "#c85828"; ctx.fillRect(sx + 4, sy + 8, 2, 1);
+      // Animated sizzle spark + steam puffs (static if reduceFlash)
+      if (!steady && ((Math.floor(globalTime * 5) + c) % 2 === 0)) {
+        ctx.fillStyle = "#ffe898";
+        ctx.fillRect(sx + 4, sy + 10, 1, 1); ctx.fillRect(sx + 11, sy + 8, 1, 1);
+      }
+      const st = steady ? 0 : Math.floor(globalTime * 3 + c * 2) % 3;
+      ctx.fillStyle = "rgba(250,248,240,0.65)";
+      ctx.fillRect(sx + 4, sy + 5 - st, 2, 2);
+      ctx.fillRect(sx + 10, sy + 6 - ((st + 1) % 3), 2, 2);
+      break;
+    }
+    case "~": { // Diner kitchen wall shelf with stacked plates & coffee cups
+      ctx.fillStyle = "#e8dfc8"; ctx.fillRect(sx, sy, 16, 16);
+      ctx.fillStyle = "#b82830"; ctx.fillRect(sx, sy + 12, 16, 2);
+      ctx.fillStyle = "#5c3c24"; ctx.fillRect(sx + 1, sy + 5, 14, 2); ctx.fillRect(sx + 1, sy + 10, 14, 2);
+      // Stacked plates top shelf
+      ctx.fillStyle = "#f8f4ea"; ctx.fillRect(sx + 2, sy + 2, 5, 3); ctx.fillRect(sx + 9, sy + 3, 5, 2);
+      ctx.fillStyle = "#1f5458"; ctx.fillRect(sx + 2, sy + 4, 5, 1);
+      // Cups bottom shelf
+      ctx.fillStyle = "#f8f4ea"; ctx.fillRect(sx + 3, sy + 7, 3, 3);
+      ctx.fillStyle = "#c83838"; ctx.fillRect(sx + 7, sy + 7, 3, 3);
+      ctx.fillStyle = "#1f5458"; ctx.fillRect(sx + 11, sy + 7, 3, 3);
+      break;
+    }
+    case "|": { // Hanging order-ticket rail above kitchen pass
+      ctx.fillStyle = "#e8dfc8"; ctx.fillRect(sx, sy, 16, 16);
+      ctx.fillStyle = "#b82830"; ctx.fillRect(sx, sy + 12, 16, 2);
+      ctx.fillStyle = "#7a828c"; ctx.fillRect(sx, sy + 3, 16, 2); // chrome clip rail
+      // Order tickets hanging down
+      ctx.fillStyle = "#fff8dc";
+      ctx.fillRect(sx + 1, sy + 5, 4, 6);
+      ctx.fillRect(sx + 6, sy + 5, 4, 5);
+      ctx.fillRect(sx + 11, sy + 5, 4, 6);
+      ctx.fillStyle = "#686460";
+      ctx.fillRect(sx + 2, sy + 7, 2, 1); ctx.fillRect(sx + 7, sy + 7, 2, 1); ctx.fillRect(sx + 12, sy + 7, 2, 1);
+      ctx.fillStyle = "#c82830";
+      ctx.fillRect(sx + 2, sy + 9, 2, 1); ctx.fillRect(sx + 12, sy + 9, 2, 1);
+      break;
+    }
+    case "`": { // Kitchen prep & dish-washing sink station
+      ctx.fillStyle = "#e8dfc8"; ctx.fillRect(sx, sy, 16, 16);
+      ctx.fillStyle = "#7a828c"; ctx.fillRect(sx, sy + 6, 16, 10);
+      ctx.fillStyle = "#a8b0bc"; ctx.fillRect(sx + 1, sy + 7, 14, 7);
+      ctx.fillStyle = "#4898c8"; ctx.fillRect(sx + 2, sy + 8, 9, 5); // soapy basin
+      ctx.fillStyle = "#eaf6ff";
+      ctx.fillRect(sx + 3 + (steady ? 0 : pulse), sy + 9, 2, 1);
+      ctx.fillRect(sx + 7, sy + 11 - (steady ? 0 : pulse), 2, 1);
+      ctx.fillStyle = "#525864"; ctx.fillRect(sx + 5, sy + 3, 2, 5); // faucet neck
+      ctx.fillStyle = "#f8f4ea"; ctx.fillRect(sx + 12, sy + 5, 3, 4); // clean dish rack
+      break;
+    }
+    case "*": { // Diner red vinyl booth seat (red accent only!)
+      drawTile("+", sx, sy, mapId, c, r);
+      drawShadowStrip(sx + 1, sy + 13, 14, 2, 0.25);
+      ctx.fillStyle = "#781820"; ctx.fillRect(sx + 1, sy + 3, 14, 11);
+      ctx.fillStyle = "#c82e36"; ctx.fillRect(sx + 2, sy + 4, 12, 7);
+      ctx.fillStyle = "#ec626a"; ctx.fillRect(sx + 3, sy + 5, 10, 2);
+      break;
+    }
+    case "#": { // Retro diner jukebox
+      ctx.fillStyle = "#3a1c24"; ctx.fillRect(sx + 2, sy + 1, 12, 14);
+      ctx.fillStyle = steady ? "#f0c848" : (pulse ? "#ff7858" : "#ffe058");
+      ctx.fillRect(sx + 3, sy + 2, 10, 3);
+      ctx.fillStyle = "#68d8f8"; ctx.fillRect(sx + 4, sy + 6, 8, 4);
+      ctx.fillStyle = "#f8f4e8"; ctx.fillRect(sx + 4, sy + 11, 8, 2);
+      break;
+    }
+    case "@": { // Pawn shop glass display case
+      drawTile("_", sx, sy, mapId, c, r);
+      drawShadowStrip(sx + 1, sy + 13, 14, 3, 0.30);
+      ctx.fillStyle = "#48301e"; ctx.fillRect(sx + 1, sy + 5, 14, 9);
+      ctx.fillStyle = "#a8e0f8"; ctx.fillRect(sx + 2, sy + 2, 12, 5);
+      ctx.fillStyle = "#284050"; ctx.fillRect(sx + 2, sy + 7, 12, 1);
+      ctx.fillStyle = (c + r) % 2 === 0 ? "#f0c848" : "#e85060";
+      ctx.fillRect(sx + 4, sy + 3, 3, 3);
+      ctx.fillStyle = "#f8f8f0"; ctx.fillRect(sx + 9, sy + 4, 3, 2);
+      break;
+    }
+    case "%": { // Mr. Gray's stark mahogany loan desk with ledger & brass lamp
+      drawTile("+", sx, sy, mapId, c, r);
+      drawShadowStrip(sx, sy + 13, 16, 3, 0.34);
+      ctx.fillStyle = "#281c18"; ctx.fillRect(sx, sy + 3, 16, 11);
+      ctx.fillStyle = "#4c3024"; ctx.fillRect(sx, sy + 2, 16, 4);
+      if (c === 4) {
+        ctx.fillStyle = "#f4f0e0"; ctx.fillRect(sx + 4, sy + 2, 8, 4);
+        ctx.fillStyle = "#882020"; ctx.fillRect(sx + 5, sy + 3, 6, 1);
+      } else if (c === 5) {
+        ctx.fillStyle = "#186838"; ctx.fillRect(sx + 5, sy + 0, 6, 3);
+        ctx.fillStyle = "#f8e880"; ctx.fillRect(sx + 6, sy + 3, 4, 2);
+      }
+      break;
+    }
+    case "&": { // Diner north wall menu board
+      ctx.fillStyle = "#24242c"; ctx.fillRect(sx, sy + 2, 16, 11);
+      ctx.fillStyle = "#d8a840"; ctx.fillRect(sx, sy + 1, 16, 1); ctx.fillRect(sx, sy + 13, 16, 1);
+      ctx.fillStyle = "#b82830"; ctx.fillRect(sx, sy + 2, 16, 2);
+      ctx.fillStyle = "#f4eee0";
+      ctx.fillRect(sx + 2, sy + 5, 9, 1);
+      ctx.fillRect(sx + 2, sy + 8, 12, 1);
+      ctx.fillRect(sx + 2, sy + 10, 7, 1);
+      break;
+    }
     default:
       ctx.fillStyle = "#181820"; ctx.fillRect(sx, sy, 16, 16);
   }
@@ -2631,32 +3165,42 @@ function drawTile(code, sx, sy, mapId, col, row) {
 // ============================================================================
 // 6. WORLD MAPS, NPCs, DIALOGUE, CUTSCENE & TIME/ENERGY/FAMILY SYSTEMS
 // ============================================================================
-const SOLID_TILES = new Set(["T","w","n","L","s","r","h","g","q","P","k","c","W","O","B","b","U","o","j","t","S","V","y","K","v","x","i","m","M","J","Q","$","z","1","2","3","4","5","6","7","8","9","a"]);
+const SOLID_TILES = new Set(["T","w","n","L","s","r","h","g","q","P","k","c","W","O","B","b","U","o","j","t","S","V","y","K","v","x","i","m","M","J","Q","$","z","1","2","3","4","5","6","7","8","9","a","A","F","N","Y","e","d","*","#","@","%","&","(",")","[","]","{","}",";","^","~","|","`"]);
 
 const MAPS = {
   town: {
-    name: "TOWN", indoor: false, w: 20, h: 14,
+    name: "TOWN", indoor: false, w: 28, h: 21,
     grid: [
-      "TTTTTTkkkkkkkTTTTTTT",
-      "TT....kccccck....TTT",
-      "T.f...ccCCccc...f..T",
-      "T...ppppRRppppp....T",
-      "T...ppppRRppppp.s..T",
-      "T.f....L,,....f....T",
-      "T...f...,,L..f...f.T",
-      "T.rrr...,,.gggggg..T",
-      "T.hHh.sL,,.qqqqGq..T",
-      "T..,,,,,,,,P,,,,P..T",
-      "T..,,,,,,,,,,,,,...T",
-      "T..Lnn..f.LwwwwL...T",
-      "T...f......wwww....T",
-      "TTTTTTTTTTTTTTTTTTTT"
+      "TTTTTTTTTTkkkkkkkTTTTTTTTTTT",
+      "TT..T.(...kccccck...(.T...TT",
+      "T.f..)...(ccCCccc)...(..f..T",
+      "T.AAAA..(.ppRRppp.(..eeee..T",
+      "T]FFFI{.L.ppRRppp.L.{0ddd}.T",
+      "T.,,,,,,,,,,,,,,,,,,,,,,,,.T",
+      "T.,,,,,,,,,,,,,,,,,,,,,,,,.T",
+      "T.[[[[[[.L..,,,..L..s..(.f.T",
+      "T.[NNNN[.f..,,,..(.T..(.)..T",
+      "T.[YYYZL....,,,...L..(.f...T",
+      "T.,,,,,,,,,,,,,,,,,,..(.f..T",
+      "T.,,,,,,,,,,,,,,,,,,..T..(.T",
+      "T..f...,,.(.;)..(.,,...f...T",
+      "T.rrr..,,.T.wwww..,,.f.....T",
+      "T.hHh..,,.f.wwww.(,,.ggggggT",
+      "Tn.,.n.,,.(.wwww.f,,.qqqqGqT",
+      "Tnn,nn.,,.(..f...(,,.,,,,,,T",
+      "T..,,,,,,,,,,,,,,,,,,,P,P,,T",
+      "T..,,,,,,,,,,,,,,,,,,,,,,,,T",
+      "T.(.f..L...(..)..L..f..(.L.T",
+      "TTTTTTTTTTTTTTTTTTTTTTTTTTTT"
     ],
     warps: {
-      "3,8": { map: "home", x: 4, y: 7, dir: "up" },
-      "15,8": { map: "gas", x: 6, y: 7, dir: "up" },
-      "8,2": { map: "casino1", x: 5, y: 8, dir: "up" },
-      "9,2": { map: "casino1", x: 6, y: 8, dir: "up" }
+      "3,14":  { map: "home",    x: 4, y: 7, dir: "up" },
+      "25,15": { map: "gas",     x: 6, y: 7, dir: "up" },
+      "12,2":  { map: "casino1", x: 5, y: 8, dir: "up" },
+      "13,2":  { map: "casino1", x: 6, y: 8, dir: "up" },
+      "5,4":   { map: "pawn",    x: 4, y: 7, dir: "up" },
+      "6,9":   { map: "loans",   x: 4, y: 7, dir: "up" },
+      "21,4":  { map: "diner",   x: 6, y: 8, dir: "up" }
     }
   },
   home: {
@@ -2673,7 +3217,7 @@ const MAPS = {
       "WWWWDWWWW"
     ],
     warps: {
-      "4,8": { map: "town", x: 3, y: 9, dir: "down" }
+      "4,8": { map: "town", x: 3, y: 15, dir: "down" }
     }
   },
   gas: {
@@ -2690,7 +3234,59 @@ const MAPS = {
       "KvvvvKDKKK"
     ],
     warps: {
-      "6,8": { map: "town", x: 15, y: 9, dir: "down" }
+      "6,8": { map: "town", x: 25, y: 16, dir: "down" }
+    }
+  },
+  pawn: {
+    name: "PAWN SHOP", indoor: true, w: 9, h: 9,
+    grid: [
+      "WWOOWWOOW",
+      "Wj_____yW",
+      "W_$$$$__W",
+      "W_______W",
+      "W_@__@__W",
+      "W_@__@__W",
+      "W______jW",
+      "W_______W",
+      "WWWWDWWWW"
+    ],
+    warps: {
+      "4,8": { map: "town", x: 5, y: 5, dir: "down" }
+    }
+  },
+  loans: {
+    name: "LOANS", indoor: true, w: 9, h: 9,
+    grid: [
+      "WWWWOWWWW",
+      "W+j+++j+W",
+      "W+++++++W",
+      "W++%%%++W",
+      "W+++++++W",
+      "W+y+++y+W",
+      "W+++++++W",
+      "W+++++++W",
+      "WWWWDWWWW"
+    ],
+    warps: {
+      "4,8": { map: "town", x: 6, y: 10, dir: "down" }
+    }
+  },
+  diner: {
+    name: "DINER", indoor: true, w: 13, h: 10,
+    grid: [
+      "K~O^^|&&O`~KK",
+      "K+++++++++++K",
+      "K++MMMMMMM+#K",
+      "K+++++++++++K",
+      "K**+++++++**K",
+      "Ktt+++++++ttK",
+      "K**+++++++**K",
+      "K+++++++++++K",
+      "K+y+++++++y+K",
+      "KKKKKKDKKKKKK"
+    ],
+    warps: {
+      "6,9": { map: "town", x: 21, y: 5, dir: "down" }
     }
   },
   casino1: {
@@ -2708,8 +3304,8 @@ const MAPS = {
       "QQQQQDDQQQQQ"
     ],
     warps: {
-      "5,9": { map: "town", x: 8, y: 3, dir: "down" },
-      "6,9": { map: "town", x: 9, y: 3, dir: "down" }
+      "5,9": { map: "town", x: 12, y: 3, dir: "down" },
+      "6,9": { map: "town", x: 13, y: 3, dir: "down" }
     }
   },
   casino2: {
@@ -2764,9 +3360,9 @@ const MAPS = {
 
 // Dynamic NPC instances per map
 const NPCS = [
-  // Town (follow daily schedules on the path network: morning, midday, evening, night indoors)
-  { id: "hank", map: "town", x: 4, y: 9, dir: "down", kind: "hank", name: "HANK", wander: false, routine: "hank", timer: 2.5, target: null, indoorMap: "casino1" },
-  { id: "sunny", map: "town", x: 14, y: 10, dir: "left", kind: "sunny", name: "SUNNY", wander: false, routine: "sunny", timer: 3.1, target: null, indoorMap: "gas" },
+  // Town (follow daily schedules: Diner at mealtimes, Pawn during day, never linger near Loans)
+  { id: "hank", map: "town", x: 10, y: 17, dir: "down", kind: "hank", name: "HANK", wander: false, routine: "hank", timer: 2.5, target: null, indoorMap: "casino1" },
+  { id: "sunny", map: "town", x: 17, y: 17, dir: "left", kind: "sunny", name: "SUNNY", wander: false, routine: "sunny", timer: 3.1, target: null, indoorMap: "gas" },
   // Home family (use kitchen, living rug, bookshelf, TV, PC naturally)
   { id: "elena", map: "home", x: 6, y: 2, dir: "up", kind: "elena", name: "ELENA", wander: true, homeBounds: [1, 2, 7, 7], timer: 2.5,
     spots: [{x:6,y:2,dir:"up"},{x:7,y:2,dir:"up"},{x:4,y:4,dir:"left"},{x:2,y:6,dir:"left"},{x:2,y:2,dir:"left"},{x:5,y:5,dir:"down"}] },
@@ -2774,6 +3370,22 @@ const NPCS = [
     spots: [{x:3,y:4,dir:"right"},{x:5,y:4,dir:"down"},{x:4,y:3,dir:"up"},{x:6,y:3,dir:"right"},{x:2,y:6,dir:"down"}] },
   // Gas Station
   { id: "rick", map: "gas", x: 7, y: 2, dir: "left", kind: "rick", name: "RICK", wander: false },
+  // New buildings: Pawn Shop, Loans Office, Diner (working kitchen crew, moving waitress with tray, seated patrons!)
+  { id: "morris", map: "pawn",  x: 3, y: 1, dir: "down", kind: "morris", name: "MORRIS", wander: false },
+  { id: "gray",   map: "loans", x: 4, y: 2, dir: "down", kind: "gray",   name: "MR. GRAY", wander: false },
+  { id: "dolly",  map: "diner", x: 9, y: 3, dir: "up",   kind: "dolly",  name: "DOLLY", dinerWaitress: true, wander: true, homeBounds: [3, 3, 9, 7], timer: 2.4,
+    spots: [{x:9,y:3,dir:"up"},{x:6,y:3,dir:"up"},{x:3,y:5,dir:"left"},{x:9,y:5,dir:"right"},{x:5,y:3,dir:"up"}] },
+  { id: "chef",   map: "diner", x: 4, y: 1, dir: "up",   kind: "chef",   name: "GUS", dinerChef: true, wander: true, homeBounds: [3, 1, 7, 1], timer: 1.9,
+    spots: [{x:3,y:1,dir:"up"},{x:4,y:1,dir:"up"},{x:5,y:1,dir:"down"},{x:6,y:1,dir:"down"}] },
+  { id: "prep",   map: "diner", x: 9, y: 1, dir: "up",   kind: "prep",   name: "MARGE", dinerPrep: true, wander: true, homeBounds: [8, 1, 10, 1], timer: 2.5,
+    spots: [{x:9,y:1,dir:"up"},{x:10,y:1,dir:"up"},{x:8,y:1,dir:"left"}] },
+  // Seated diner patrons facing each other in booths + seated at counter stools eating
+  { id: "dpat1", map: "diner", x: 1,  y: 4, dir: "down", kind: "dpatronA", name: "SAL",   dinerSeated: true, seatType: "booth" },
+  { id: "dpat2", map: "diner", x: 1,  y: 6, dir: "up",   kind: "dpatronB", name: "FLO",   dinerSeated: true, seatType: "booth" },
+  { id: "dpat3", map: "diner", x: 11, y: 4, dir: "down", kind: "dpatronC", name: "ART",   dinerSeated: true, seatType: "booth" },
+  { id: "dpat4", map: "diner", x: 11, y: 6, dir: "up",   kind: "dpatronD", name: "MAE",   dinerSeated: true, seatType: "booth" },
+  { id: "dpat5", map: "diner", x: 4,  y: 3, dir: "up",   kind: "vera",     name: "VERA",  dinerSeated: true, seatType: "stool" },
+  { id: "dpat6", map: "diner", x: 8,  y: 3, dir: "up",   kind: "dpatronB", name: "OTIS",  dinerSeated: true, seatType: "stool" },
   // Casino Cashiers, Dealers & Patrons (wander between games & runner, react with ! / ♪)
   { id: "cash1", map: "casino1", x: 2, y: 1, dir: "down", kind: "cashier", name: "MINA", floor: 1 },
   { id: "deal1l", map: "casino1", x: 3, y: 2, dir: "down", kind: "dealer", name: "LOU", floor: 1 },
@@ -2813,8 +3425,18 @@ function getTileAt(mapId, x, y) {
 function isNpcAt(mapId, x, y, ignoreId) {
   return NPCS.some(n => n.map === mapId && npcVisible(n) && n.id !== ignoreId && n.x === x && n.y === y);
 }
+function isHomeItemGone(id) {
+  const p = state && state.pawned && state.pawned[id];
+  return !!(p && (p.status === "pawned" || p.status === "lost"));
+}
 function isBlocked(mapId, x, y, ignoreNpc) {
   const t = getTileAt(mapId, x, y);
+  if (mapId === "home") {
+    if (x === 1 && y === 6 && isHomeItemGone("books")) return !ignoreNpc && isNpcAt(mapId, x, y);
+    if (x === 2 && y === 4 && isHomeItemGone("couch")) return !ignoreNpc && isNpcAt(mapId, x, y);
+    if (x === 5 && y === 5 && isHomeItemGone("tv")) return !ignoreNpc && isNpcAt(mapId, x, y);
+    if (x === 7 && y === 6 && isHomeItemGone("plant")) return !ignoreNpc && isNpcAt(mapId, x, y);
+  }
   if (SOLID_TILES.has(t)) return true;
   if (!ignoreNpc && isNpcAt(mapId, x, y)) return true;
   return false;
@@ -2834,16 +3456,24 @@ const moveAnim = { active: false, t: 0, dur: 0.125, fx: 0, fy: 0, tx: 0, ty: 0, 
 function getRoutineGoal(n) {
   const hr = Math.floor(((state.minute % 1440) + 1440) % 1440 / 60);
   if (n.routine === "hank") {
-    if (hr >= 6 && hr < 10)  return { map: "town", x: 4, y: 9, dir: "down" };
-    if (hr >= 10 && hr < 17) return { map: "town", x: (hr % 2 === 0 ? 8 : 9), y: (hr % 2 === 0 ? 6 : 10), dir: "down" };
-    if (hr >= 17 && hr < 21) return { map: "town", x: 6, y: 4, dir: "up" };
-    return { map: "casino1", x: 6, y: 6, dir: "up", doorOut: { x: 5, y: 8 }, doorIn: { x: 8, y: 2 } };
+    // Breakfast & dinner at Diner, browses Pawn during midday, Casino at night (never visits Loans!)
+    if (hr >= 7 && hr < 9)   return { map: "diner",   x: 3, y: 4, dir: "left" };
+    if (hr >= 9 && hr < 12)  return { map: "town",    x: 10, y: 5, dir: "down" };
+    if (hr >= 12 && hr < 14) return { map: "diner",   x: 9, y: 6, dir: "right" };
+    if (hr >= 14 && hr < 17) return { map: "pawn",    x: 5, y: 3, dir: "up" };
+    if (hr >= 17 && hr < 19) return { map: "diner",   x: 3, y: 6, dir: "left" };
+    if (hr >= 19 && hr < 21) return { map: "town",    x: 12, y: 5, dir: "up" };
+    return { map: "casino1", x: 6, y: 6, dir: "up" };
   }
   if (n.routine === "sunny") {
-    if (hr >= 6 && hr < 10)  return { map: "town", x: 14, y: 10, dir: "left" };
-    if (hr >= 10 && hr < 17) return { map: "town", x: (hr % 2 === 0 ? 9 : 11), y: (hr % 2 === 0 ? 7 : 10), dir: "left" };
-    if (hr >= 17 && hr < 21) return { map: "town", x: 11, y: 4, dir: "left" };
-    return { map: "gas", x: 3, y: 5, dir: "up", doorOut: { x: 6, y: 7 }, doorIn: { x: 15, y: 8 } };
+    // Morning coffee & lunch at Diner, afternoon walk near Pawn/plaza, evenings at Quick-Stop
+    if (hr >= 7 && hr < 9)   return { map: "diner",   x: 7, y: 3, dir: "up" };
+    if (hr >= 9 && hr < 12)  return { map: "town",    x: 17, y: 17, dir: "left" };
+    if (hr >= 12 && hr < 14) return { map: "diner",   x: 9, y: 4, dir: "right" };
+    if (hr >= 14 && hr < 17) return { map: "town",    x: 8, y: 5, dir: "left" };
+    if (hr >= 17 && hr < 19) return { map: "diner",   x: 5, y: 3, dir: "up" };
+    if (hr >= 19 && hr < 21) return { map: "pawn",    x: 3, y: 6, dir: "up" };
+    return { map: "gas", x: 3, y: 5, dir: "up" };
   }
   return null;
 }
@@ -2853,18 +3483,19 @@ function stepNpcToward(n, tx, ty, allowDoorTiles) {
     (n.map === state.player.map && moveAnim.active && x === moveAnim.tx && y === moveAnim.ty);
   const canStep = (nx, ny) => {
     const t = getTileAt(n.map, nx, ny);
-    if (!allowDoorTiles && (t === "D" || t === "H" || t === "G" || t === "C")) return false;
-    if (allowDoorTiles && (t === "H" || t === "G" || t === "C" || t === "D")) {
+    const isDoor = t === "D" || t === "H" || t === "G" || t === "C" || t === "I" || t === "Z" || t === "0";
+    if (!allowDoorTiles && isDoor) return false;
+    if (allowDoorTiles && isDoor) {
       return !isNpcAt(n.map, nx, ny, n.id) && !isPlayerTile(nx, ny);
     }
-    if (SOLID_TILES.has(t)) return false;
+    if (isBlocked(n.map, nx, ny, true)) return false;
     if (isNpcAt(n.map, nx, ny, n.id)) return false;
     if (isPlayerTile(nx, ny)) return false;
     return true;
   };
   const dx = tx - n.x, dy = ty - n.y;
   if (dx === 0 && dy === 0) return true;
-  // Weighted path search (tiny grid, max 280 tiles): strongly prefers town paths/plaza over grass
+  // Weighted path search: strongly prefers town paths/plaza over grass
   const mp = MAPS[n.map];
   if (mp) {
     const startKey = n.x + "," + n.y;
@@ -2917,6 +3548,14 @@ function stepNpcToward(n, tx, ty, allowDoorTiles) {
   return false;
 }
 
+const TOWN_DOOR_MAP = {
+  gas:     { outX: 25, outY: 16, inX: 6, inY: 7 },
+  casino1: { outX: 12, outY: 3,  inX: 5, inY: 8 },
+  pawn:    { outX: 5,  outY: 5,  inX: 4, inY: 7 },
+  loans:   { outX: 6,  outY: 10, inX: 4, inY: 7 },
+  diner:   { outX: 21, outY: 5,  inX: 6, inY: 8 }
+};
+
 function updateNpcWander(dt) {
   if (activeNpcApproach || activeApproach || scene !== "overworld" || dlgActive() || choiceActive()) return;
   for (const n of NPCS) {
@@ -2934,30 +3573,30 @@ function updateNpcWander(dt) {
         // If NPC is on the wrong map, walk to appropriate door tile first then enter/exit
         if (n.map !== goal.map) {
           if (n.map === "town") {
-            const door = goal.map === "gas" ? { x: 15, y: 8 } : { x: 8, y: 2 };
-            const approach = { x: door.x, y: door.y + 1 };
-            if (n.x === approach.x && n.y === approach.y) {
-              if (goal.map === "gas" && !isNpcAt("gas", 6, 7, n.id)) { n.map = "gas"; n.x = 6; n.y = 7; n.dir = "up"; }
-              else if (goal.map === "casino1" && !isNpcAt("casino1", 5, 8, n.id)) { n.map = "casino1"; n.x = 5; n.y = 8; n.dir = "up"; }
-            } else {
-              stepNpcToward(n, approach.x, approach.y, false);
-            }
-          } else {
-            const exit = n.map === "gas" ? { x: 6, y: 7 } : { x: 5, y: 8 };
-            if (n.x === exit.x && n.y === exit.y) {
-              const out = n.map === "gas" ? { x: 15, y: 9 } : { x: 8, y: 3 };
-              if (!isNpcAt("town", out.x, out.y, n.id) && !(state.player.map === "town" && state.player.x === out.x && state.player.y === out.y)) {
-                n.map = "town"; n.x = out.x; n.y = out.y; n.dir = "down";
+            const info = TOWN_DOOR_MAP[goal.map] || TOWN_DOOR_MAP.casino1;
+            if (n.x === info.outX && n.y === info.outY) {
+              if (!isNpcAt(goal.map, info.inX, info.inY, n.id) && !(state.player.map === goal.map && state.player.x === info.inX && state.player.y === info.inY)) {
+                n.map = goal.map; n.x = info.inX; n.y = info.inY; n.dir = "up";
               }
             } else {
-              stepNpcToward(n, exit.x, exit.y, false);
+              stepNpcToward(n, info.outX, info.outY, false);
+            }
+          } else {
+            const info = TOWN_DOOR_MAP[n.map];
+            if (!info) continue;
+            if (n.x === info.inX && n.y === info.inY) {
+              if (!isNpcAt("town", info.outX, info.outY, n.id) && !(state.player.map === "town" && state.player.x === info.outX && state.player.y === info.outY)) {
+                n.map = "town"; n.x = info.outX; n.y = info.outY; n.dir = "down";
+              }
+            } else {
+              stepNpcToward(n, info.inX, info.inY, false);
             }
           }
           continue;
         }
         // Step aside if standing directly in front of a door
-        const curDoorTile = (n.map === "town" && ((n.x === 3 && n.y === 9) || (n.x === 15 && n.y === 9) || (n.x === 8 && n.y === 3) || (n.x === 9 && n.y === 3))) ||
-          (n.map === "gas" && n.x === 6 && n.y === 7) || (n.map === "casino1" && (n.x === 5 || n.x === 6) && n.y === 8);
+        const curDoorTile = (n.map === "town" && ((n.x === 3 && n.y === 15) || (n.x === 25 && n.y === 16) || (n.x === 12 && n.y === 3) || (n.x === 13 && n.y === 3) || (n.x === 5 && n.y === 5) || (n.x === 6 && n.y === 10) || (n.x === 21 && n.y === 5))) ||
+          (TOWN_DOOR_MAP[n.map] && n.x === TOWN_DOOR_MAP[n.map].inX && n.y === TOWN_DOOR_MAP[n.map].inY);
         if (curDoorTile) {
           stepNpcToward(n, goal.x, goal.y, false);
           continue;
@@ -3140,8 +3779,26 @@ function startTransition(midCb, speed) {
   if (fadeDir !== 0) return;
   fadeDir = 1; fadeAlpha = 0; fadeSpeed = speed || 4.0; fadeMid = midCb;
 }
+const BUILDING_HOURS = {
+  pawn:  { open: 8, close: 22, label: "PAWN SHOP",    hoursText: "8AM to 10PM", outX: 5,  outY: 5 },
+  loans: { open: 9, close: 21, label: "LOANS OFFICE", hoursText: "9AM to 9PM",  outX: 6,  outY: 10 },
+  diner: { open: 6, close: 23, label: "DINER",        hoursText: "6AM to 11PM", outX: 21, outY: 5 }
+};
+function isBuildingOpen(mapId) {
+  const b = BUILDING_HOURS[mapId];
+  if (!b) return true;
+  const hr = Math.floor((((state.minute % 1440) + 1440) % 1440) / 60);
+  return hr >= b.open && hr < b.close;
+}
 function warpTo(mapId, x, y, dir) {
   const fromMap = state.player.map;
+  if (fromMap === "town" && BUILDING_HOURS[mapId] && !isBuildingOpen(mapId)) {
+    const b = BUILDING_HOURS[mapId];
+    sfx("bump");
+    state.player.x = b.outX; state.player.y = b.outY; state.player.dir = "down";
+    say(b.label + " is closed. Open " + b.hoursText + ".");
+    return;
+  }
   sfx("door");
   startTransition(() => {
     state.player.map = mapId;
@@ -3173,11 +3830,18 @@ function warpTo(mapId, x, y, dir) {
         pendingCasinoEventFlag = true;
       }
     }
+    const triggerPawnHome = (mapId === "home" && fromMap === "town" && !state.familyLeft && !!state.pawnCommentPending);
     saveGame();
     if (walkedOutRefuse) {
       checkFamilyLeft(() => {
         if (scene === "overworld") say("You walked out on " + (state.familyRequest ? state.familyRequest.name : "the request") + ". Happiness -12.");
       });
+    } else if (triggerPawnHome) {
+      setTimeout(() => {
+        if (scene === "overworld" && state.player.map === "home" && !dlgActive() && !choiceActive() && state.pawnCommentPending) {
+          playPawnFamilyReaction("elena");
+        }
+      }, 220);
     }
   }, 4.5);
 }
@@ -3255,6 +3919,45 @@ function getNpcLines(n) {
   if (n.id === "pat2") return state.day % 2 === 0 ? { s: "BEA", t: paceLine } : { s: "BEA", t: "Mines pays fair odds... if you know when to stop." };
   if (n.id === "pat3") return state.day % 2 === 0 ? { s: "NORA", t: paceLine } : { s: "NORA", t: "Video Poker rewards smart holds. Check Jacks+." };
   if (n.id === "pat4") return state.day % 2 === 0 ? { s: "DANTE", t: paceLine } : { s: "DANTE", t: "Penthouse bonus adds extra juice on every win!" };
+  if (n.id === "morris") {
+    const cnt = getPawnedCount("pawned");
+    const lost = getPawnedCount("lost");
+    if (lost > 0) return { s: "MORRIS", t: "Some pieces move on. Don't look too long at the glass." };
+    if (cnt >= 3) return { s: "MORRIS", t: "Bringing the whole house in, huh? Five days to buy 'em back." };
+    if (cnt > 0)  return { s: "MORRIS", t: "Your stuff's safe on the back shelf. Five days, 150% to reclaim." };
+    return { s: "MORRIS", t: "Need quick cash? I take household goods. Keep the computer." };
+  }
+  if (n.id === "gray") {
+    const bal = getSharkBalance();
+    if (bal > 0) return { s: "MR. GRAY", t: "Your account sits at " + fmtMoney(bal) + ". Ten percent each morning. No rush." };
+    return { s: "MR. GRAY", t: "Quiet in here, isn't it? Let me know if you need a line." };
+  }
+  if (n.id === "dolly") {
+    if (wth === "storm") return { s: "DOLLY", t: "Rough storm tonight! Sit down, I'll pour something warm." };
+    if (wth === "rain")  return { s: "DOLLY", t: "Rain always fills the booths. Best coffee in town." };
+    if (pct >= 0.5)      return { s: "DOLLY", t: "Whole town hears you're climbing out of Vance's hole!" };
+    if (happy < 30 && !state.familyLeft) return { s: "DOLLY", t: "You look worn thin, honey. Grab a family meal when you can." };
+    return [
+      { s: "DOLLY", t: "Order at the counter, hon. Hot plates coming right up!" },
+      { s: "DOLLY", t: "Gus keeps the flat-top humming till eleven." }
+    ][state.day % 2];
+  }
+  if (n.id === "chef")  return [
+    { s: "GUS", t: "Two burgers up! Don't mind the smoke, that's flavor." },
+    { s: "GUS", t: "Nothing beats a hot grill on a rough day." }
+  ][state.day % 2];
+  if (n.id === "prep")  return { s: "MARGE", t: "Plates stacked, coffee pot full. Let's keep 'em fed!" };
+  if (n.id === "dpat1") return { s: "SAL",  t: "Best hash browns in the county. Tell Gus I said hi." };
+  if (n.id === "dpat2") return { s: "FLO",  t: "Sal talks about the casino. I'm just here for the pie." };
+  if (n.id === "dpat3") return { s: "ART",  t: "Warm booth, hot mug. Beats standing in the rain." };
+  if (n.id === "dpat4") return { s: "MAE",  t: "Dolly never lets a coffee cup go empty." };
+  if (n.id === "dpat6") return { s: "OTIS", t: "Daily special's worth every nickel. Smells great!" };
+  if (n.id === "dpat5" || n.id === "vera") {
+    const news = state.stocks && state.stocks.news ? state.stocks.news : "Markets feel twitchy today.";
+    return state.day % 2 === 0
+      ? { s: "VERA", t: "Heard on the radio: " + news }
+      : { s: "VERA", t: "Stool by the counter's the best seat in the house." };
+  }
   return { s: n.name, t: "Good luck today!" };
 }
 
@@ -3478,6 +4181,541 @@ function checkFamilyLeft(afterCb) {
   return false;
 }
 
+// ============================================================================
+// 6.5 v1.5 EXPANSION: PAWN SHOP, LOAN SHARK, DINER & STOCK MARKET
+// ============================================================================
+
+// --- PAWN SHOP (MORRIS) — 10 household items, $60 to $10,000 MAX, NO computer ---
+const PAWN_ITEMS = [
+  { id: "toaster", name: "TOASTER",    val: 60,    happyDrop: 5  },
+  { id: "plant",   name: "PLANT",      val: 80,    happyDrop: 5  },
+  { id: "lamp",    name: "FLOOR LAMP", val: 120,   happyDrop: 5  },
+  { id: "books",   name: "BOOKSHELF",  val: 250,   happyDrop: 10 },
+  { id: "console", name: "CONSOLE",    val: 450,   happyDrop: 15 },
+  { id: "tv",      name: "LIVING TV",  val: 900,   happyDrop: 15 },
+  { id: "couch",   name: "SOFA",       val: 1800,  happyDrop: 20 },
+  { id: "ring",    name: "GOLD RING",  val: 4000,  happyDrop: 25, displayName: "Wedding ring", minPawned: 3 },
+  { id: "jewelry", name: "HEIRLOOMS",  val: 7500,  happyDrop: 30, displayName: "Grandma's jewelry", minPawned: 2 },
+  { id: "carKeys", name: "CAR KEYS",   val: 10000, happyDrop: 50, displayName: "Car keys", minPawned: 4 }
+];
+const PAWN_RECLAIM_DAYS = 5;
+function getPawnedCount(statusFilter) {
+  if (!state || !state.pawned) return 0;
+  let cnt = 0;
+  for (const k in state.pawned) {
+    const rec = state.pawned[k];
+    if (!rec) continue;
+    if (!statusFilter || rec.status === statusFilter) cnt++;
+  }
+  return cnt;
+}
+function getPawnUnlockCount() {
+  if (!state) return 0;
+  const active = state.pawned ? Object.keys(state.pawned).length : 0;
+  return Math.max(state.pawnTotalCount || 0, active);
+}
+function getPawnRequirement(item) {
+  if (!item) return 0;
+  if (typeof item.minPawned === "number") return item.minPawned;
+  if (item.val >= 2500) return 2;
+  return 0;
+}
+function isPawnItemLocked(item) {
+  return getPawnUnlockCount() < getPawnRequirement(item);
+}
+function getPawnRefusalLine(item) {
+  const req = getPawnRequirement(item);
+  const have = getPawnUnlockCount();
+  const need = Math.max(1, req - have);
+  if (item.id === "ring") {
+    return "The ring? Friend, you haven't hit bottom yet. Come back when the house is emptier.";
+  }
+  if (item.id === "jewelry") {
+    return "Grandma's jewelry? Slow down, friend. Pawn " + need + " more " + (need === 1 ? "item" : "items") + " first.";
+  }
+  if (item.id === "carKeys") {
+    return "The car keys? That's $10,000 and no driving back. Pawn " + need + " more " + (need === 1 ? "item" : "items") + " before I touch those.";
+  }
+  return "Not yet, friend. Come back after pawning " + req + " items.";
+}
+function getPawnConfirmText(item) {
+  if (item.id === "carKeys") {
+    return "Pawn the car keys for $10,000? Family happiness -50. There's no driving back from this.";
+  }
+  if (item.id === "ring") {
+    return "Pawn the wedding ring for " + fmtMoney(item.val) + "? Family happiness -" + item.happyDrop + ". Buy back within 5 days for " + fmtMoney(getPawnBuybackPrice(item)) + ".";
+  }
+  if (item.id === "jewelry") {
+    return "Pawn grandma's jewelry for " + fmtMoney(item.val) + "? Family happiness -" + item.happyDrop + ". Buy back within 5 days for " + fmtMoney(getPawnBuybackPrice(item)) + ".";
+  }
+  return "Pawn " + item.name + " for " + fmtMoney(item.val) + "? Family Happiness -" + item.happyDrop + ". Buy back within 5 days for " + fmtMoney(getPawnBuybackPrice(item)) + ".";
+}
+function playPawnFamilyReaction(askerId) {
+  const pending = state.pawnCommentPending;
+  if (!pending) return;
+  state.pawnCommentPending = null;
+  const pid = (pending && typeof pending === "object") ? pending.id : null;
+  const pname = (pending && typeof pending === "object") ? pending.name : String(pending);
+  saveGame();
+  if (pid === "carKeys") {
+    say([
+      { s: "ELENA", t: "...Where's the car? I checked the driveway three times. Where are the keys?!" },
+      { s: "TOBY",  t: "Mom? How are we getting to school tomorrow? Did someone take our car?" },
+      { s: "ELENA", t: "You pawned the car keys for $10,000 without saying a word?! I don't even know who you are right now." },
+      { s: "ELENA", t: "Five days. Please... whatever it takes, get those keys back before it's gone forever." }
+    ], () => checkFamilyLeft());
+    return;
+  }
+  if (pid === "ring") {
+    say([
+      { s: "ELENA", t: "You took it... my wedding ring. The jewelry box is empty." },
+      { s: "ELENA", t: "I'm not even angry anymore. I'm just terrified of what's left to lose." }
+    ], () => checkFamilyLeft());
+    return;
+  }
+  if (pid === "jewelry") {
+    say([
+      { s: "ELENA", t: "Grandma's jewelry... she gave that to me before she passed." },
+      { s: "ELENA", t: "Five days, honey. Please don't let Morris sell it off." }
+    ], () => checkFamilyLeft());
+    return;
+  }
+  say({ s: askerId === "toby" ? "TOBY" : "ELENA", t: askerId === "toby"
+    ? "Hey, the " + pname + " is gone! Did we really have to sell it?"
+    : "Wait... where did the " + pname + " go? Please tell me we're getting it back." });
+}
+function getPawnBuybackPrice(item) {
+  return Math.round(item.val * 1.5);
+}
+function openPawnShop() {
+  askChoice("PAWN SHOP", [
+    { label: "PAWN ITEMS", cb: () => openPawnSellMenu() },
+    { label: "BUY BACK",   cb: () => openPawnBuybackMenu() },
+    { label: "TALK",       cb: () => say(getNpcLines({ id: "morris" })) },
+    { label: "LEAVE",      cb: () => {} }
+  ], () => {});
+}
+function openPawnSellMenu(pageIdx) {
+  if (!state.pawned) state.pawned = {};
+  const avail = PAWN_ITEMS.filter(it => !state.pawned[it.id]);
+  if (avail.length === 0) {
+    say({ s: "MORRIS", t: "Nothing left to pawn from your place. Keep that computer safe." });
+    return;
+  }
+  const perPage = 5;
+  const page = Math.max(0, Math.min(Math.floor((avail.length - 1) / perPage), pageIdx || 0));
+  const slice = avail.slice(page * perPage, page * perPage + perPage);
+  const opts = slice.map(it => {
+    const req = getPawnRequirement(it);
+    const locked = isPawnItemLocked(it);
+    const shortName = it.id === "ring" ? "RING" : it.id === "jewelry" ? "JEWELRY" : it.name;
+    return {
+      label: locked ? (shortName + " LOCK(" + req + ")") : (it.name + " " + fmtCompact(it.val)),
+      dim: locked,
+      cb: () => {
+        if (locked) {
+          sfx("bump");
+          const labelName = it.displayName || it.name;
+          say([
+            labelName + " — locked (pawn " + req + " items first).",
+            { s: "MORRIS", t: getPawnRefusalLine(it) }
+          ], () => openPawnSellMenu(page));
+          return;
+        }
+        say({ s: "MORRIS", t: getPawnConfirmText(it) }, () => {
+          askChoice("PAWN " + it.name + "?", [
+            { label: "NO, KEEP IT", cb: () => openPawnShop() },
+            { label: "YES " + fmtCompact(it.val), cb: () => {
+              state.pawned[it.id] = { status: "pawned", dayPawned: state.day, val: it.val, buyback: getPawnBuybackPrice(it), happyDrop: it.happyDrop };
+              state.pawnTotalCount = Math.max(state.pawnTotalCount || 0, Object.keys(state.pawned).length - 1) + 1;
+              state.cash += it.val;
+              if (state.cash > state.stats.peakCash) state.stats.peakCash = state.cash;
+              if (!state.familyLeft) {
+                state.happiness = Math.max(0, state.happiness - it.happyDrop);
+                state.pawnCommentPending = { id: it.id, name: (it.displayName || it.name).toLowerCase(), day: state.day };
+              }
+              sfx("cash");
+              saveGame();
+              say({ s: "MORRIS", t: "Deal. " + fmtMoney(it.val) + " cash. Come back before Day " + (state.day + PAWN_RECLAIM_DAYS) + " to reclaim it." });
+            }}
+          ], () => openPawnShop());
+        });
+      }
+    };
+  });
+  if ((page + 1) * perPage < avail.length) opts.push({ label: "MORE ITEMS...", cb: () => openPawnSellMenu(page + 1) });
+  else if (page > 0) opts.push({ label: "PREV ITEMS...", cb: () => openPawnSellMenu(page - 1) });
+  opts.push({ label: "BACK", cb: () => openPawnShop() });
+  askChoice("PAWN WHAT?", opts, () => openPawnShop());
+}
+function openPawnBuybackMenu() {
+  if (!state.pawned) state.pawned = {};
+  const active = PAWN_ITEMS.filter(it => state.pawned[it.id] && state.pawned[it.id].status === "pawned");
+  if (active.length === 0) {
+    say({ s: "MORRIS", t: "You don't have anything on the shelf right now." });
+    return;
+  }
+  const opts = active.map(it => {
+    const rec = state.pawned[it.id];
+    const price = rec.buyback || getPawnBuybackPrice(it);
+    const daysLeft = Math.max(0, PAWN_RECLAIM_DAYS - (state.day - rec.dayPawned));
+    return {
+      label: it.name + " " + fmtCompact(price) + " " + daysLeft + "D",
+      dim: state.cash < price,
+      cb: () => {
+        if (state.cash < price) {
+          sfx("bump");
+          say({ s: "MORRIS", t: "Need " + fmtMoney(price) + " to pull " + it.name + " off the shelf." });
+          return;
+        }
+        state.cash -= price;
+        delete state.pawned[it.id];
+        // Note: state.pawnTotalCount intentionally NOT decremented — buying back never re-locks unlocked tiers!
+        if (!state.familyLeft) {
+          const restore = Math.round((rec.happyDrop || it.happyDrop) * 0.6);
+          state.happiness = clamp(state.happiness + restore, 0, 100);
+          if (state.pawnCommentPending) {
+            const pendId = typeof state.pawnCommentPending === "object" ? state.pawnCommentPending.id : null;
+            const pendName = typeof state.pawnCommentPending === "object" ? state.pawnCommentPending.name : state.pawnCommentPending;
+            if (pendId === it.id || pendName === it.name.toLowerCase()) state.pawnCommentPending = null;
+          }
+        }
+        sfx("select");
+        saveGame();
+        say({ s: "MORRIS", t: "Glad to see it go home. Your " + it.name.toLowerCase() + " is right back where it belongs." });
+      }
+    };
+  });
+  opts.push({ label: "BACK", cb: () => openPawnShop() });
+  askChoice("BUY BACK", opts, () => openPawnShop());
+}
+function expireOldPawnedItems(msgs) {
+  if (!state.pawned) return;
+  for (const it of PAWN_ITEMS) {
+    const rec = state.pawned[it.id];
+    if (rec && rec.status === "pawned" && (state.day - rec.dayPawned) > PAWN_RECLAIM_DAYS) {
+      rec.status = "lost";
+      msgs.push("Pawn expired: " + it.name + " is gone forever.");
+    }
+  }
+}
+
+// --- LOAN SHARK (MR. GRAY) — quiet, polite, 10%/day compounding, 1 loan at a time ---
+function getSharkBalance() {
+  if (!state || !state.sharkLoan || !(state.sharkLoan.balance > 0)) return 0;
+  return Math.round(state.sharkLoan.balance);
+}
+function getSharkMaxLoan() {
+  const fl = getHighestUnlockedFloor();
+  if (fl >= 4) return 500000;
+  if (fl === 3) return 50000;
+  if (fl === 2) return 5000;
+  return 500;
+}
+function openLoanOffice() {
+  const bal = getSharkBalance();
+  const maxL = getSharkMaxLoan();
+  if (bal > 0) {
+    const payAmt = (frac) => {
+      const want = Math.max(1, Math.round(bal * frac));
+      const amt = Math.min(want, Math.floor(state.cash), bal);
+      if (amt <= 0) { sfx("bump"); say({ s: "MR. GRAY", t: "No cash on hand today. That's fine. Tomorrow it compounds." }); return; }
+      state.cash -= amt;
+      state.sharkLoan.balance = Math.max(0, Math.round(state.sharkLoan.balance - amt));
+      if (state.sharkLoan.balance <= 0) {
+        state.sharkLoan = null;
+        sfx("win");
+        saveGame();
+        say({ s: "MR. GRAY", t: "Paid in full. A pleasure doing business with you." });
+      } else {
+        sfx("cash");
+        saveGame();
+        say({ s: "MR. GRAY", t: "Thank you. Remaining balance is " + fmtMoney(getSharkBalance()) + "." });
+      }
+    };
+    const opts = [
+      { label: "PAY 25%", cb: () => payAmt(0.25) },
+      { label: "PAY 50%", cb: () => payAmt(0.50) },
+      { label: "PAY ALL " + fmtCompact(bal), dim: state.cash < bal, cb: () => payAmt(1.0) },
+      { label: "LEAVE", cb: () => {} }
+    ];
+    say({ s: "MR. GRAY", t: "Balance is " + fmtMoney(bal) + ". Ten percent each morning. How much would you like to settle?" }, () => {
+      askChoice("LOAN: " + fmtCompact(bal), opts, () => {});
+    });
+    return;
+  }
+  const offerOpts = [];
+  const half = Math.max(100, Math.floor(maxL / 2));
+  const askTake = (amt) => {
+    const tomorrow = Math.round(amt * 1.10);
+    say({ s: "MR. GRAY", t: "Borrow " + fmtMoney(amt) + " at 10% per day compounding. Tomorrow morning you owe " + fmtMoney(tomorrow) + ". One loan at a time. Acceptable?" }, () => {
+      askChoice("ACCEPT TERMS?", [
+        { label: "DECLINE", cb: () => say({ s: "MR. GRAY", t: "Of course. My door is always quiet." }) },
+        { label: "ACCEPT " + fmtCompact(amt), cb: () => {
+          state.sharkLoan = { principal: amt, balance: amt, dayTaken: state.day, rate: 0.10 };
+          state.cash += amt;
+          if (state.cash > state.stats.peakCash) state.stats.peakCash = state.cash;
+          sfx("cash");
+          saveGame();
+          say({ s: "MR. GRAY", t: fmtMoney(amt) + ", counted neatly. Remember, it counts against you on Day 30." });
+        }}
+      ], () => {});
+    });
+  };
+  offerOpts.push({ label: "BORROW " + fmtCompact(half), cb: () => askTake(half) });
+  offerOpts.push({ label: "BORROW " + fmtCompact(maxL), cb: () => askTake(maxL) });
+  offerOpts.push({ label: "NO THANKS", cb: () => say({ s: "MR. GRAY", t: "Wise restraint. Come back if the floor turns cold." }) });
+  say({ s: "MR. GRAY", t: "Good day. Based on your standing, I can extend up to " + fmtMoney(maxL) + " at ten percent daily." }, () => {
+    askChoice("MR. GRAY", offerOpts, () => {});
+  });
+}
+
+// --- DINER (DOLLY) — energy meals without sleeping, mild day price scaling ---
+const DINER_SPECIALS = [
+  "BLUEBERRY PANCAKES",
+  "MEATLOAF PLATE",
+  "GRILLED CHEESE & SOUP",
+  "COUNTRY SKILLET",
+  "ROAST CHICKEN"
+];
+function getDinerPrice(base) {
+  return Math.round(base * (1 + Math.max(0, state.day - 1) * 0.025));
+}
+function addMinutesSafe(mins) {
+  state.minute = Math.min(1439, state.minute + mins);
+}
+function openDiner() {
+  const spName = DINER_SPECIALS[(state.day - 1) % DINER_SPECIALS.length];
+  const famDone = state.dinerFamilyMealDay === state.day;
+  const items = [
+    { label: "COFFEE $" + getDinerPrice(12) + " +10E",   cost: getDinerPrice(12), energy: 10, mins: 30, happy: 0,  family: false, name: "Coffee" },
+    { label: "BURGER $" + getDinerPrice(32) + " +30E",   cost: getDinerPrice(32), energy: 30, mins: 45, happy: 0,  family: false, name: "Burger Meal" },
+    { label: "DINNER $" + getDinerPrice(68) + " +60E",   cost: getDinerPrice(68), energy: 60, mins: 60, happy: 0,  family: false, name: "Full Dinner" },
+    { label: "SPECIAL $" + getDinerPrice(42) + " +45E",  cost: getDinerPrice(42), energy: 45, mins: 45, happy: 0,  family: false, name: spName }
+  ];
+  if (!state.familyLeft) {
+    items.push({
+      label: famDone ? "FAMILY (SOLD OUT)" : ("FAMILY $" + getDinerPrice(95) + " +55E+H"),
+      cost: getDinerPrice(95), energy: 55, mins: 60, happy: 14, family: true, disabled: famDone, dim: famDone, name: "Family Meal"
+    });
+  }
+  const opts = items.map(it => ({
+    label: it.label,
+    dim: it.dim || state.cash < it.cost,
+    cb: () => {
+      if (it.family && state.dinerFamilyMealDay === state.day) {
+        sfx("bump");
+        say({ s: "DOLLY", t: "Already fed the whole family today, honey! Come back tomorrow." });
+        return;
+      }
+      if (state.cash < it.cost) {
+        sfx("bump");
+        say({ s: "DOLLY", t: "Short a little cash for that one, sugar." });
+        return;
+      }
+      state.cash -= it.cost;
+      state.energy = Math.min(getMaxEnergy(), state.energy + it.energy);
+      addMinutesSafe(it.mins);
+      if (it.family) {
+        state.dinerFamilyMealDay = state.day;
+        state.happiness = clamp(state.happiness + it.happy, 0, 100);
+      }
+      sfx("cash");
+      saveGame();
+      say({ s: "DOLLY", t: it.family
+        ? "Seeing Elena and Toby smile warms the whole place. (+" + it.energy + "E, +" + it.happy + " Happy, " + it.mins + "m)"
+        : "Enjoy that " + it.name + "! (+" + it.energy + "E, " + it.mins + "m)" });
+    }
+  }));
+  opts.push({ label: "LEAVE", cb: () => {} });
+  askChoice("DINER MENU", opts, () => {});
+}
+
+// --- STOCK MARKET (Home PC STOCKS tab) — 6 tickers, 1% fee, whole shares, no short/margin ---
+const STOCK_DEFS = [
+  { id: "GRVC", name: "GraveCoin",   base: 42,  vol: 0.14 },
+  { id: "ODDS", name: "Odds Casino", base: 85,  vol: 0.20 },
+  { id: "QSTP", name: "QuickStop",   base: 24,  vol: 0.08 },
+  { id: "SUNY", name: "Sunny Diner", base: 60,  vol: 0.17 },
+  { id: "AUMX", name: "Gold Mine",   base: 110, vol: 0.12 },
+  { id: "CASK", name: "Casket Co",   base: 18,  vol: 0.10 }
+];
+const STOCK_NEWS_UP = [
+  "breaks ground on new route.",
+  "posts surprise strong quarter.",
+  "rumored casino supply deal.",
+  "wins regional expansion bid."
+];
+const STOCK_NEWS_DN = [
+  "faces sudden audit inquiry.",
+  "misses supply shipment.",
+  "analysts downgrade outlook.",
+  "CEO ducks morning questions."
+];
+function createDefaultStocks() {
+  const prices = {}, history = {}, shares = {}, costBasis = {}, bankrupt = {}, warnCrash = {};
+  for (const s of STOCK_DEFS) {
+    prices[s.id] = s.base;
+    history[s.id] = [
+      Math.max(2, Math.round(s.base * 0.96)),
+      Math.max(2, Math.round(s.base * 0.99)),
+      Math.max(2, Math.round(s.base * 0.97)),
+      Math.max(2, Math.round(s.base * 1.02)),
+      Math.max(2, Math.round(s.base * 1.00)),
+      Math.max(2, Math.round(s.base * 0.98)),
+      s.base
+    ];
+    shares[s.id] = 0;
+    costBasis[s.id] = 0;
+    bankrupt[s.id] = false;
+    warnCrash[s.id] = false;
+  }
+  return {
+    prices, history, shares, costBasis, bankrupt, warnCrash,
+    news: "Market opens steady. 1% fee per trade.",
+    pendingTip: null
+  };
+}
+function normalizeStocks(raw) {
+  const base = createDefaultStocks();
+  if (!raw || typeof raw !== "object") return base;
+  for (const s of STOCK_DEFS) {
+    const id = s.id;
+    if (raw.prices && typeof raw.prices[id] === "number") base.prices[id] = Math.max(0, Math.round(raw.prices[id]));
+    if (raw.history && Array.isArray(raw.history[id]) && raw.history[id].length > 0) base.history[id] = raw.history[id].slice(-7).map(v => Math.max(0, Math.round(v)));
+    if (raw.shares && typeof raw.shares[id] === "number") base.shares[id] = Math.max(0, Math.floor(raw.shares[id]));
+    if (raw.costBasis && typeof raw.costBasis[id] === "number") base.costBasis[id] = Math.max(0, Math.round(raw.costBasis[id]));
+    if (raw.bankrupt && raw.bankrupt[id]) base.bankrupt[id] = true;
+    if (raw.warnCrash && raw.warnCrash[id]) base.warnCrash[id] = true;
+  }
+  if (typeof raw.news === "string") base.news = raw.news;
+  if (raw.pendingTip && typeof raw.pendingTip === "object") base.pendingTip = Object.assign({}, raw.pendingTip);
+  return base;
+}
+function getStockFee(gross) {
+  return Math.max(1, Math.ceil(gross * 0.01));
+}
+function getPortfolioValue() {
+  if (!state || !state.stocks) return 0;
+  let sum = 0;
+  for (const s of STOCK_DEFS) {
+    sum += (state.stocks.shares[s.id] || 0) * (state.stocks.prices[s.id] || 0);
+  }
+  return Math.round(sum);
+}
+function getStockProfitLoss() {
+  if (!state || !state.stocks) return 0;
+  let val = 0, basis = 0;
+  for (const s of STOCK_DEFS) {
+    const sh = state.stocks.shares[s.id] || 0;
+    if (sh > 0) {
+      val += sh * (state.stocks.prices[s.id] || 0);
+      basis += state.stocks.costBasis[s.id] || 0;
+    }
+  }
+  return Math.round(val - basis);
+}
+function buyStockShares(id, qty) {
+  if (!state.stocks) state.stocks = createDefaultStocks();
+  if (state.stocks.bankrupt[id]) return { ok: false, reason: "BANKRUPT" };
+  const q = Math.floor(qty);
+  if (q <= 0) return { ok: false, reason: "QTY" };
+  const price = state.stocks.prices[id];
+  if (price <= 0) return { ok: false, reason: "PRICE" };
+  const gross = price * q;
+  const fee = getStockFee(gross);
+  const total = gross + fee;
+  if (state.cash < total) return { ok: false, reason: "CASH" };
+  state.cash -= total;
+  state.stocks.shares[id] = (state.stocks.shares[id] || 0) + q;
+  state.stocks.costBasis[id] = (state.stocks.costBasis[id] || 0) + total;
+  saveGame();
+  return { ok: true, qty: q, gross, fee, total };
+}
+function sellStockShares(id, qty) {
+  if (!state.stocks) state.stocks = createDefaultStocks();
+  const held = state.stocks.shares[id] || 0;
+  const q = Math.min(held, Math.floor(qty));
+  if (q <= 0) return { ok: false, reason: "NONE" };
+  const price = state.stocks.prices[id];
+  const gross = price * q;
+  const fee = getStockFee(gross);
+  const net = Math.max(0, gross - fee);
+  const frac = q / held;
+  state.stocks.shares[id] = held - q;
+  state.stocks.costBasis[id] = state.stocks.shares[id] === 0 ? 0 : Math.round((state.stocks.costBasis[id] || 0) * (1 - frac));
+  state.cash += net;
+  if (state.cash > state.stats.peakCash) state.stats.peakCash = state.cash;
+  saveGame();
+  return { ok: true, qty: q, gross, fee, net };
+}
+function advanceStocksDaily(msgs) {
+  if (!state.stocks) state.stocks = createDefaultStocks();
+  const st = state.stocks;
+  const tip = st.pendingTip;
+  st.pendingTip = null;
+  let headlineStock = null;
+  let headlineUp = true;
+
+  for (const def of STOCK_DEFS) {
+    const id = def.id;
+    if (st.bankrupt[id]) continue;
+    let p = st.prices[id] || def.base;
+    let pctMove = (Math.random() * 2 - 1) * def.vol;
+
+    // Warned crash resolves with severe plunge or bankruptcy risk!
+    if (st.warnCrash[id]) {
+      st.warnCrash[id] = false;
+      if (Math.random() < 0.35) {
+        st.prices[id] = 0;
+        st.bankrupt[id] = true;
+        if (st.shares[id] > 0) {
+          msgs.push(id + " went BANKRUPT! Shares wiped.");
+          st.shares[id] = 0;
+          st.costBasis[id] = 0;
+        }
+        st.history[id].push(0);
+        if (st.history[id].length > 7) st.history[id].shift();
+        continue;
+      }
+      pctMove = -(0.35 + Math.random() * 0.25);
+    } else if (Math.random() < 0.05) {
+      // Flag a crash warning for tomorrow morning
+      st.warnCrash[id] = true;
+      msgs.push("MARKET WARN: " + id + " crash risk!");
+    }
+
+    // Resolve Billy Doyle's pending tip with exact truth flag (50% right overall)
+    if (tip && tip.id === id) {
+      const wantDir = tip.accurate ? tip.dir : -tip.dir;
+      const mag = 0.08 + Math.random() * (def.vol * 0.9);
+      pctMove = wantDir * mag;
+    }
+
+    p = Math.max(2, Math.round(p * (1 + pctMove)));
+    st.prices[id] = p;
+    st.history[id].push(p);
+    if (st.history[id].length > 7) st.history[id].shift();
+  }
+
+  // Generate morning news headline (hints at a live company, sometimes misleading!)
+  const alive = STOCK_DEFS.filter(d => !st.bankrupt[d.id]);
+  if (alive.length > 0) {
+    const pick = alive[Math.floor(Math.random() * alive.length)];
+    const warn = alive.find(d => st.warnCrash[d.id]);
+    if (warn) {
+      st.news = "ALERT: " + warn.id + " faces default risk!";
+    } else {
+      headlineStock = pick;
+      headlineUp = Math.random() < 0.5;
+      const pool = headlineUp ? STOCK_NEWS_UP : STOCK_NEWS_DN;
+      st.news = pick.id + " " + pool[Math.floor(Math.random() * pool.length)];
+    }
+  } else {
+    st.news = "All exchanges halted today.";
+  }
+}
+
 function advanceToNextDay(passedOut) {
   const msgs = [];
   if (passedOut) {
@@ -3499,9 +4737,9 @@ function advanceToNextDay(passedOut) {
   }
   state.dailyNetLoss = 0;
 
-  // Check end of Day 30
+  // Check end of Day 30 (Mr. Gray's loan shark balance counts against you too!)
   if (state.day >= MAX_DAYS) {
-    state.winResult = getDebtLeft() <= 0 ? "win" : "lose";
+    state.winResult = (getDebtLeft() + getSharkBalance()) <= 0 ? "win" : "lose";
     state.stats.daysSurvived = MAX_DAYS;
     state.stats.finalHappiness = Math.round(state.happiness);
     saveGame();
@@ -3528,6 +4766,15 @@ function advanceToNextDay(passedOut) {
   state.activeEffects.freeBetToken = 0;
   state.activeEffects.freeBetUsed = false;
   if (state.energyCapPenaltyDays > 0) state.energyCapPenaltyDays -= 1;
+
+  // v1.5 daily updates: Loan Shark 10% compounding, Pawn 5-day expiry, Stock Market daily move
+  if (state.sharkLoan && state.sharkLoan.balance > 0) {
+    const oldBal = Math.round(state.sharkLoan.balance);
+    state.sharkLoan.balance = Math.round(oldBal * 1.10);
+    msgs.push("Loan shark +10%: now " + fmtMoney(state.sharkLoan.balance) + ".");
+  }
+  expireOldPawnedItems(msgs);
+  advanceStocksDaily(msgs);
 
   // Quietly expire any untriggered queued event from yesterday (no penalty)
   state.queuedEvent = null;
@@ -3647,8 +4894,15 @@ function interact() {
   if (npc) {
     sfx("select");
     if (npc.id === "rick") { openGasCounter(); return; }
+    if (npc.id === "morris") { openPawnShop(); return; }
+    if (npc.id === "gray") { openLoanOffice(); return; }
+    if (npc.id === "dolly") { openDiner(); return; }
     if (npc.kind === "cashier") { openCashier(); return; }
     if (npc.kind === "billy") { openBillyDoyle(); return; }
+    if ((npc.id === "elena" || npc.id === "toby") && state.pawnCommentPending) {
+      playPawnFamilyReaction(npc.id);
+      return;
+    }
     if (state.familyRequest && !state.familyRequest.handled && (state.familyRequest.askerId || "elena") === npc.id) { promptFamilyRequest(); return; }
     say(getNpcLines(npc));
     return;
@@ -3663,17 +4917,26 @@ function interact() {
   } else if (tile === "U") {
     sfx("select"); openComputer();
   } else if (tile === "M") {
-    sfx("select"); openGasCounter();
+    sfx("select");
+    if (mapId === "diner") openDiner();
+    else openGasCounter();
   } else if (tile === "J") {
     sfx("select"); openScratcher();
   } else if (tile === "$") {
-    sfx("select"); openCashier();
+    sfx("select");
+    if (mapId === "pawn") openPawnShop();
+    else openCashier();
+  } else if (tile === "%") {
+    sfx("select"); openLoanOffice();
+  } else if (tile === "#") {
+    sfx("select"); say("The jukebox hums a warm diner tune.");
+  } else if (tile === "&") {
+    sfx("select"); say("MENU: Coffee, Burger Meal, Full Dinner, Daily Special, Family Meal.");
   } else if (tile === "E") {
     sfx("select"); openElevator();
   } else if (tile === "s") {
     sfx("select");
-    if (x < 8) say("HOME (West) · CASINO (North) · QUICK-STOP (East)");
-    else say("GRAVE ODDS CASINO — Open 24 Hours!");
+    say("PAWN & LOANS (West) · CASINO (North) · DINER & GAS (East)");
   } else if (tile === "t" && mapId === "home" && state.familyLeft) {
     say("An empty table. Elena's note still sits there...");
   } else if (["1","2","3","4","5","6","7","8","9","a"].includes(tile)) {
@@ -3771,12 +5034,12 @@ function drawMapScene(mapId, camOverrideX, camOverrideY, hidePlayer) {
     }
   }
 
-  // --- TOWN OVERLAYS: Marquee, Gas Band, Price Pole, Parked Car, Mailbox, Smoke ---
+  // --- TOWN OVERLAYS: Marquee, Pawn/Loans/Diner/Gas Sign Bands, Price Pole, Parked Car, Mailbox, Smoke ---
   if (mapId === "town") {
     // Subtle rain puddles & shimmer across brick paths & plaza
     if (wet) {
       const psh = steady ? 0 : Math.floor(globalTime * 5) % 3;
-      const puddles = [[8,5],[9,7],[6,10],[10,10],[6,3],[11,3],[13,9]];
+      const puddles = [[12,6],[13,9],[8,10],[17,10],[10,3],[15,3],[10,5],[16,5],[10,16],[16,16]];
       for (let i = 0; i < puddles.length; i++) {
         const [pc, pr] = puddles[i];
         const rx = pc * TILE - camX + 3, ry = pr * TILE - camY + 5;
@@ -3792,30 +5055,36 @@ function drawMapScene(mapId, camOverrideX, camOverrideY, hidePlayer) {
       const mrY = 3 * TILE - camY;
       const reflAlpha = duskOrNight ? 0.24 : 0.14;
       ctx.fillStyle = "rgba(255,195,70," + reflAlpha + ")";
-      ctx.fillRect(7 * TILE - camX, mrY, 5 * TILE, 2 * TILE);
+      ctx.fillRect(11 * TILE - camX, mrY, 5 * TILE, 2 * TILE);
       if (!steady) {
         ctx.fillStyle = "rgba(255,95,85,0.16)";
-        ctx.fillRect(7.5 * TILE - camX + (Math.floor(globalTime * 4) % 2), mrY + 4, 4 * TILE, 4);
+        ctx.fillRect(11.5 * TILE - camX + (Math.floor(globalTime * 4) % 2), mrY + 4, 4 * TILE, 4);
       }
     }
 
-    // House mailbox on grass immediately beside front porch (never in path!)
-    const mbx = Math.round(2.15 * TILE - camX);
-    const mby = Math.round(8.85 * TILE - camY);
+    // House mailbox cleanly inside right front yard grass (clear of house, windows, fence & path!)
+    const mbx = Math.round(4.12 * TILE - camX);
+    const mby = Math.round(14.95 * TILE - camY);
     ctx.fillStyle = "rgba(12,12,20,0.32)"; ctx.fillRect(mbx + 1, mby + 11, 7, 2);
     ctx.fillStyle = "#5c3c22"; ctx.fillRect(mbx + 3, mby + 5, 2, 7);
     ctx.fillStyle = "#b8282c"; ctx.fillRect(mbx + 1, mby + 1, 7, 5);
     ctx.fillStyle = "#e05048"; ctx.fillRect(mbx + 2, mby + 2, 5, 2);
     ctx.fillStyle = "#f8d858"; ctx.fillRect(mbx + 6, mby + 2, 1, 2);
 
-    // Gas Station readable "GAS" on solid white sign band
-    const gasCx = Math.round(14 * TILE - camX);
-    const gasBandY = Math.round(7 * TILE + 5 - camY);
-    drawText("GAS", gasCx, gasBandY, "#b01820", "center");
+    // Readable dark lettering on solid sign bands for PAWN (+ gold coin accent), LOANS, DINER, GAS
+    drawText("PAWN",  Math.round(3.6 * TILE - camX),  Math.round(3 * TILE + 5 - camY), "#281020", "center");
+    // Gold coin emblem on right end of PAWN sign band
+    const gcx = Math.round(5.0 * TILE + 1 - camX), gcy = Math.round(3 * TILE + 3 - camY);
+    ctx.fillStyle = "#7a5208"; ctx.fillRect(gcx, gcy + 1, 8, 6); ctx.fillRect(gcx + 1, gcy, 6, 8);
+    ctx.fillStyle = "#ffe868"; ctx.fillRect(gcx + 1, gcy + 1, 6, 6);
+    ctx.fillStyle = "#b07c18"; ctx.fillRect(gcx + 3, gcy + 2, 2, 4);
+    drawText("LOANS", Math.round(5 * TILE - camX),    Math.round(8 * TILE + 5 - camY), "#181820", "center");
+    drawText("DINER", Math.round(23 * TILE - camX),   Math.round(3 * TILE + 5 - camY), "#a81820", "center");
+    drawText("GAS",   Math.round(24 * TILE - camX),   Math.round(14 * TILE + 5 - camY), "#b01820", "center");
 
-    // Tall GAS price sign pole on right side of forecourt
-    const poleX = Math.round(17.55 * TILE - camX);
-    const poleY = Math.round(7.45 * TILE - camY);
+    // Tall GAS price sign pole on right edge of concrete forecourt
+    const poleX = Math.round(26.15 * TILE - camX);
+    const poleY = Math.round(14.65 * TILE - camY);
     ctx.fillStyle = "rgba(12,12,20,0.3)"; ctx.fillRect(poleX + 2, poleY + 28, 7, 3);
     ctx.fillStyle = "#484c56"; ctx.fillRect(poleX + 4, poleY + 13, 3, 16);
     ctx.fillStyle = "#181820"; ctx.fillRect(poleX - 1, poleY - 1, 13, 15);
@@ -3829,10 +5098,10 @@ function drawMapScene(mapId, camOverrideX, camOverrideY, hidePlayer) {
     ctx.fillRect(poleX + 2, poleY + 7, 7, 1);
     ctx.fillRect(poleX + 2, poleY + 10, 6, 1);
 
-    // Occasional parked retro sedan tucked neatly on the east grass shoulder (never blocks path)
-    if (state.day % 2 === 0) {
-      const carX = Math.round(17.3 * TILE - camX);
-      const carY = Math.round(9.35 * TILE - camY);
+    // Occasional parked retro sedan (disappears if car keys are pawned/lost!)
+    if (state.day % 2 === 0 && !isHomeItemGone("carKeys")) {
+      const carX = Math.round(25.3 * TILE - camX);
+      const carY = Math.round(17.15 * TILE - camY);
       ctx.fillStyle = "rgba(12,12,20,0.35)"; ctx.fillRect(carX + 1, carY + 9, 17, 3);
       ctx.fillStyle = "#181820"; ctx.fillRect(carX + 2, carY + 7, 4, 3); ctx.fillRect(carX + 12, carY + 7, 4, 3);
       ctx.fillStyle = "#2858a0"; ctx.fillRect(carX, carY + 3, 18, 5);
@@ -3843,7 +5112,7 @@ function drawMapScene(mapId, camOverrideX, camOverrideY, hidePlayer) {
     }
 
     // Grand central CASINO marquee (honest GBC arched board + chasing bulbs!)
-    const mqX = Math.round(6 * TILE - camX);
+    const mqX = Math.round(10 * TILE - camX);
     const mqY = Math.round(0.18 * TILE - camY);
     const mqW = 7 * TILE;
     const mqH = 26;
@@ -3879,8 +5148,36 @@ function drawMapScene(mapId, camOverrideX, camOverrideY, hidePlayer) {
   }
 
   // --- INTERIOR IN-WORLD SIGNAGE ---
+  if (mapId === "home" && !isHomeItemGone("lamp")) {
+    const lx = 6 * TILE - camX + 5, ly = 4 * TILE - camY - 2;
+    ctx.fillStyle = "rgba(12,10,20,0.28)"; ctx.fillRect(lx, ly + 13, 6, 2);
+    ctx.fillStyle = "#c8a040"; ctx.fillRect(lx + 2, ly + 4, 2, 10); ctx.fillRect(lx + 1, ly + 13, 4, 1);
+    ctx.fillStyle = (duskOrNight || wet) ? "#ffe888" : "#f0e4c0"; ctx.fillRect(lx, ly, 6, 4);
+  }
   if (mapId === "gas") {
     drawTextShadow("SHOP", Math.round(6.6 * TILE - camX), Math.round(0.2 * TILE - camY), "#f8f8f0", "#a01820", "center");
+  } else if (mapId === "pawn") {
+    ctx.fillStyle = "#301828"; ctx.fillRect(2 * TILE - camX, 2 - camY, 44, 9);
+    ctx.fillStyle = "#f0c848"; ctx.fillRect(2 * TILE - camX, 1 - camY, 44, 1); ctx.fillRect(2 * TILE - camX, 11 - camY, 44, 1);
+    drawText("PAWN SHOP", 2 * TILE + 22 - camX, 4 - camY, "#ffe478", "center");
+  } else if (mapId === "loans") {
+    ctx.fillStyle = "#20242c"; ctx.fillRect(2.6 * TILE - camX, 2 - camY, 34, 9);
+    ctx.fillStyle = "#b0b4bc"; ctx.fillRect(2.6 * TILE - camX, 1 - camY, 34, 1); ctx.fillRect(2.6 * TILE - camX, 11 - camY, 34, 1);
+    drawText("LOANS", 2.6 * TILE + 17 - camX, 4 - camY, "#e4e4ec", "center");
+  } else if (mapId === "diner") {
+    ctx.fillStyle = "#881820"; ctx.fillRect(5.8 * TILE - camX, 2 - camY, 34, 9);
+    ctx.fillStyle = "#f4f0e4"; ctx.fillRect(5.8 * TILE - camX, 1 - camY, 34, 1); ctx.fillRect(5.8 * TILE - camX, 11 - camY, 34, 1);
+    drawText("DINER", 5.8 * TILE + 17 - camX, 4 - camY, "#fff8e8", "center");
+    // Classic round diner wall clock on right back wall (shows real game time!)
+    const clX = 11 * TILE + 4 - camX, clY = 3 - camY;
+    ctx.fillStyle = "#282428"; ctx.fillRect(clX, clY + 1, 9, 7); ctx.fillRect(clX + 1, clY, 7, 9);
+    ctx.fillStyle = "#f8f4ea"; ctx.fillRect(clX + 1, clY + 1, 7, 7);
+    ctx.fillStyle = "#b82830"; ctx.fillRect(clX + 4, clY + 4, 1, 1);
+    const hrAng = ((state.minute / 60) % 12) / 12 * Math.PI * 2 - Math.PI / 2;
+    const mnAng = (state.minute % 60) / 60 * Math.PI * 2 - Math.PI / 2;
+    ctx.fillStyle = "#181820";
+    ctx.fillRect(Math.round(clX + 4 + Math.cos(hrAng) * 2), Math.round(clY + 4 + Math.sin(hrAng) * 2), 1, 1);
+    ctx.fillRect(Math.round(clX + 4 + Math.cos(mnAng) * 3), Math.round(clY + 4 + Math.sin(mnAng) * 3), 1, 1);
   } else if (m.floor) {
     // Wall-mounted brass CASHIER plaque (aligned with counter per floor)
     const cashX = m.floor === 1 ? 2 * TILE - camX : 1 * TILE - camX - 2;
@@ -3910,7 +5207,37 @@ function drawMapScene(mapId, camOverrideX, camOverrideY, hidePlayer) {
           ctx.fillStyle = "#e0b848"; ctx.fillRect(cx, cy + 12, 32, 1);
           return;
         }
-        drawCharacter(nx - camX, ny - camY, n.kind, n.dir, n.stepFrame || 0, n.floor);
+        const seatShiftY = (mapId === "diner" && n.dinerSeated) ? (n.seatType === "stool" ? -2 : (n.dir === "down" ? 1 : -1)) : 0;
+        drawCharacter(nx - camX, ny + seatShiftY - camY, n.kind, n.dir, n.stepFrame || 0, n.floor);
+        // Diner life overlays: chef hat & flipping spatula, waitress silver tray, patron 2-frame cup/fork lift!
+        if (mapId === "diner") {
+          const dpx = Math.round(nx - camX), dpy = Math.round(ny + seatShiftY - camY);
+          if (n.dinerChef) {
+            // Crisp white chef toque hat
+            ctx.fillStyle = "#201818"; ctx.fillRect(dpx + 4, dpy - 4, 8, 5);
+            ctx.fillStyle = "#f8f8f4"; ctx.fillRect(dpx + 5, dpy - 3, 6, 4);
+            // Animated spatula flipping at the grill
+            const flip = steady ? 0 : (Math.floor(globalTime * 4) % 2);
+            ctx.fillStyle = "#8a929e"; ctx.fillRect(dpx + 12, dpy + 6 - flip * 2, 2, 4);
+            ctx.fillStyle = "#2c3038"; ctx.fillRect(dpx + 11, dpy + 4 - flip * 2, 4, 2);
+          } else if (n.dinerWaitress) {
+            // Silver serving tray with white plate & red coffee mug
+            const tx = dpx + (n.dir === "left" ? -4 : n.dir === "right" ? 10 : 3);
+            const ty = dpy + 7;
+            ctx.fillStyle = "#484e58"; ctx.fillRect(tx, ty + 1, 9, 2);
+            ctx.fillStyle = "#d8dce4"; ctx.fillRect(tx, ty, 9, 2);
+            ctx.fillStyle = "#f8f4ea"; ctx.fillRect(tx + 1, ty - 2, 4, 2);
+            ctx.fillStyle = "#c83838"; ctx.fillRect(tx + 6, ty - 2, 2, 2);
+          } else if (n.dinerSeated) {
+            // Occasional simple 2-frame eating/sipping animation
+            const sip = steady ? 0 : (((Math.floor(globalTime * 1.4) + n.x + n.y) % 5) === 0 ? 1 : 0);
+            const hx = dpx + (n.dir === "up" ? 10 : 4);
+            const hy = dpy + (sip ? 6 : 9);
+            ctx.fillStyle = (n.x % 2 === 0) ? "#d84848" : "#f8f4ea";
+            ctx.fillRect(hx, hy, 2, 3);
+            if (sip) { ctx.fillStyle = "#c8c8d0"; ctx.fillRect(hx + 1, hy - 1, 1, 1); }
+          }
+        }
         // Cute pixel umbrellas for outdoor NPCs in rain/storm
         if (mapId === "town" && wet) {
           const uCol = n.id === "sunny" ? "#f06890" : "#3878b8";
@@ -3959,7 +5286,7 @@ function drawMapScene(mapId, camOverrideX, camOverrideY, hidePlayer) {
   // Gentle chimney smoke puffs on the house roof
   if (mapId === "town") {
     const chX = 4 * TILE + 11 - camX;
-    const chY = 7 * TILE - 1 - camY;
+    const chY = 13 * TILE - 1 - camY;
     for (let i = 0; i < 3; i++) {
       const t = steady ? (i * 0.33) : ((globalTime * 0.55 + i * 0.33) % 1);
       const sx = Math.round(chX + t * 8 + Math.sin(t * 6) * 1.5);
@@ -3977,7 +5304,7 @@ function drawMapScene(mapId, camOverrideX, camOverrideY, hidePlayer) {
   if (mapId === "town" && (duskOrNight || wet)) {
     // Marquee light spill onto casino plaza
     ctx.fillStyle = "rgba(255,210,100," + (duskOrNight ? 0.18 : 0.08) + ")";
-    ctx.fillRect(5 * TILE - camX, 1.5 * TILE - camY, 9 * TILE, 2.8 * TILE);
+    ctx.fillRect(9 * TILE - camX, 1.5 * TILE - camY, 9 * TILE, 2.8 * TILE);
     for (let r = r0; r <= r1; r++) {
       for (let c = c0; c <= c1; c++) {
         if (m.grid[r][c] === "L") {
@@ -4090,7 +5417,7 @@ function updateTitle() {
 
 function drawTitle() {
   // Live panning twilight town overlooking Grave Odds Casino
-  const pan = Math.sin(globalTime * 0.28) * 32 + 80;
+  const pan = Math.sin(globalTime * 0.25) * 44 + 216;
   const savedMin = state.minute;
   state.minute = 18 * 60 + 30; // warm dramatic evening palette on title
   drawMapScene("town", pan - W / 2, 0, true);
@@ -4686,15 +6013,20 @@ function drawStartMenu() {
   drawText(wth, 83, 74, wCol, "right");
   drawText(pace.status, 8, 82, pace.color);
 
-  // Active temporary / permanent effects
+  // Active temporary / permanent effects + Loan Shark / Stock Portfolio summary
   ctx.fillStyle = "#c8c8d0";
   ctx.fillRect(8, 91, 75, 1);
   const tags = getActiveEffectTags();
+  const shk = getSharkBalance();
+  const stkVal = getPortfolioValue();
+  if (shk > 0) tags.unshift("SHK:" + fmtCompact(shk));
+  if (stkVal > 0) tags.unshift("STK:" + fmtCompact(stkVal));
   if (tags.length === 0) {
     drawText("NO FX ACTIVE", 8, 95, "#808090");
   } else {
     for (let i = 0; i < Math.min(tags.length, 4); i++) {
-      drawText(tags[i], 8, 94 + i * 9, tags[i].startsWith("BAN") || tags[i].startsWith("E-") || tags[i].startsWith("COUCH") ? "#a82028" : "#186848");
+      const col = (tags[i].startsWith("SHK") || tags[i].startsWith("BAN") || tags[i].startsWith("E-") || tags[i].startsWith("COUCH")) ? "#a82028" : "#186848";
+      drawText(tags[i], 8, 94 + i * 9, col);
     }
     if (tags.length > 4) drawText("+" + (tags.length - 4) + " MORE", 8, 130, "#505060");
   }
@@ -4809,15 +6141,283 @@ function drawDebtPay() {
   drawText("UP:MAX DN:50% A:PAY B:NO", 80, 102, "#505060", "center");
 }
 
-// --- HOME COMPUTER (Skill Tree + Debt + Stats) ---
+// --- HOME COMPUTER (Skill Tree + Stock Market + Debt + Stats) ---
 let pcTab = 0, pcBranch = 0, pcSkillIdx = 0;
+let pcStockIdx = 0, pcTradeMode = null, pcTradeQty = 1;
+let pcTradeStep = null, pcTradeCursor = 0, pcTradeConfirmIdx = 0;
+
+// Compact proportional & 3x5 micro pixel font helpers (used by STOCKS tab)
+function stockGlyphBounds(ch) {
+  const g = FONT[ch] || FONT[ch.toUpperCase()] || FONT[" "];
+  if (ch === " ") return { l: 0, w: 2 };
+  let mn = 4, mx = -1;
+  for (let r = 0; r < 6; r++) {
+    const row = g[r];
+    if (!row) continue;
+    for (let b = 0; b < 4; b++) {
+      if (row & (8 >> b)) { if (b < mn) mn = b; if (b > mx) mx = b; }
+    }
+  }
+  return mx < 0 ? { l: 0, w: 2 } : { l: mn, w: mx - mn + 1 };
+}
+function measurePropText(text) {
+  const s = String(text);
+  let w = 0;
+  for (let i = 0; i < s.length; i++) {
+    w += stockGlyphBounds(s[i]).w + (i < s.length - 1 ? 1 : 0);
+  }
+  return w;
+}
+function drawPropText(text, x, y, color, align) {
+  const s = String(text);
+  let cx = Math.round(x);
+  const sy = Math.round(y);
+  const totalW = measurePropText(s);
+  if (align === "center") cx -= Math.floor(totalW / 2);
+  else if (align === "right") cx -= totalW;
+  ctx.fillStyle = color || "#0e2016";
+  for (let i = 0; i < s.length; i++) {
+    const ch = s[i];
+    const gb = stockGlyphBounds(ch);
+    if (ch !== " ") {
+      const g = FONT[ch] || FONT[ch.toUpperCase()] || FONT[" "];
+      for (let r = 0; r < 6; r++) {
+        const row = g[r];
+        if (!row) continue;
+        for (let b = gb.l; b < gb.l + gb.w; b++) {
+          if (row & (8 >> b)) ctx.fillRect(cx + (b - gb.l), sy + r, 1, 1);
+        }
+      }
+    }
+    cx += gb.w + 1;
+  }
+}
+const STOCK_MICRO = {
+  " ": [0],
+  "0": [7,5,5,5,7], "1": [1,1,1,1,1], "2": [7,1,7,4,7], "3": [7,1,7,1,7], "4": [5,5,7,1,1],
+  "5": [7,4,7,1,7], "6": [7,4,7,5,7], "7": [7,1,1,1,1], "8": [7,5,7,5,7], "9": [7,5,7,1,7],
+  "A": [2,5,7,5,5], "B": [6,5,6,5,6], "C": [7,4,4,4,7], "D": [6,5,5,5,6], "E": [7,4,6,4,7],
+  "F": [7,4,6,4,4], "G": [7,4,5,5,7], "H": [5,5,7,5,5], "I": [1,1,1,1,1], "J": [1,1,1,5,7],
+  "K": [5,5,6,5,5], "L": [4,4,4,4,7], "M": [5,7,7,5,5], "N": [7,5,5,5,5], "O": [7,5,5,5,7],
+  "P": [7,5,7,4,4], "Q": [7,5,5,7,1], "R": [7,5,6,5,5], "S": [7,4,7,1,7], "T": [7,2,2,2,2],
+  "U": [5,5,5,5,7], "V": [5,5,5,5,2], "W": [5,5,7,7,5], "X": [5,5,2,5,5], "Y": [5,5,2,2,2],
+  "Z": [7,1,2,4,7],
+  "a": [0,7,3,5,7], "b": [4,6,5,5,6], "c": [0,7,4,4,7], "d": [1,3,5,5,3], "e": [0,7,7,4,7],
+  "f": [1,3,2,2,2], "g": [0,7,5,7,1,7], "h": [4,6,5,5,5], "i": [1,0,1,1,1], "j": [1,0,1,1,5,7],
+  "k": [4,5,6,5,5], "l": [1,1,1,1,1], "m": [0,5,7,7,5], "n": [0,7,5,5,5], "o": [0,7,5,5,7],
+  "p": [0,6,5,6,4,4], "q": [0,3,5,3,1,1], "r": [0,3,2,2,2], "s": [0,3,2,1,6], "t": [2,3,2,2,1],
+  "u": [0,5,5,5,7], "v": [0,5,5,5,2], "w": [0,5,7,7,5], "x": [0,5,2,5,5], "y": [0,5,5,3,1,6],
+  "z": [0,7,1,4,7],
+  "$": [2,7,6,3,2], "%": [5,1,2,4,5], ",": [0,0,0,1,2], ".": [0,0,0,0,1], ":": [0,1,0,1,0],
+  "-": [0,0,3,0,0], "\u2014": [0,0,7,0,0], "!": [1,1,1,0,1], "?": [7,1,2,0,2], "'": [1,1,0,0,0],
+  "/": [1,1,2,4,4], "+": [0,2,7,2,0], "(": [1,2,2,2,1], ")": [2,1,1,1,2],
+  "\u25B2": [0,2,5,7,7], "\u25BC": [0,7,7,5,2], "\u25B6": [4,6,7,6,4]
+};
+function stockMicroGlyphW(ch) {
+  if (ch === " ") return 2;
+  const g = STOCK_MICRO[ch] || STOCK_MICRO[ch.toUpperCase()];
+  if (!g) return 3;
+  let mask = 0;
+  for (let i = 0; i < g.length; i++) mask |= g[i];
+  if (mask & 4) return 3;
+  if (mask & 2) return 2;
+  return 1;
+}
+function measureMicroText(text) {
+  const s = String(text);
+  let w = 0;
+  for (let i = 0; i < s.length; i++) {
+    const ch = s[i];
+    if (ch === " ") { w += 2; continue; }
+    w += stockMicroGlyphW(ch);
+    if (i < s.length - 1 && s[i + 1] !== " ") w += 1;
+  }
+  return w;
+}
+function drawMicroText(text, x, y, color, align) {
+  const s = String(text);
+  let cx = Math.round(x);
+  const sy = Math.round(y);
+  const totalW = measureMicroText(s);
+  if (align === "center") cx -= Math.floor(totalW / 2);
+  else if (align === "right") cx -= totalW;
+  ctx.fillStyle = color || "#0e2016";
+  for (let i = 0; i < s.length; i++) {
+    const ch = s[i];
+    if (ch === " ") { cx += 2; continue; }
+    const g = STOCK_MICRO[ch] || STOCK_MICRO[ch.toUpperCase()] || [0];
+    const gw = stockMicroGlyphW(ch);
+    for (let r = 0; r < g.length; r++) {
+      const row = g[r];
+      if (!row) continue;
+      if (gw === 3) {
+        if (row & 4) ctx.fillRect(cx, sy + r, 1, 1);
+        if (row & 2) ctx.fillRect(cx + 1, sy + r, 1, 1);
+        if (row & 1) ctx.fillRect(cx + 2, sy + r, 1, 1);
+      } else if (gw === 2) {
+        if (row & 2) ctx.fillRect(cx, sy + r, 1, 1);
+        if (row & 1) ctx.fillRect(cx + 1, sy + r, 1, 1);
+      } else {
+        if (row & 1) ctx.fillRect(cx, sy + r, 1, 1);
+      }
+    }
+    cx += gw;
+    if (i < s.length - 1 && s[i + 1] !== " ") cx += 1;
+  }
+}
+function drawThickPixelLine(x0, y0, x1, y1, color) {
+  ctx.fillStyle = color;
+  let ix0 = Math.round(x0), iy0 = Math.round(y0);
+  const ix1 = Math.round(x1), iy1 = Math.round(y1);
+  const dx = Math.abs(ix1 - ix0), dy = Math.abs(iy1 - iy0);
+  const sx = ix0 < ix1 ? 1 : -1;
+  const sy = iy0 < iy1 ? 1 : -1;
+  let err = dx - dy;
+  while (true) {
+    ctx.fillRect(ix0, iy0, 2, 2);
+    if (ix0 === ix1 && iy0 === iy1) break;
+    const e2 = 2 * err;
+    if (e2 > -dy) { err -= dy; ix0 += sx; }
+    if (e2 < dx) { err += dx; iy0 += sy; }
+  }
+}
+function formatStockHeadline(raw) {
+  if (!raw || typeof raw !== "string") return "Market is steady today.";
+  let s = raw.trim();
+  if (/market opens steady/i.test(s)) return "Market is steady today.";
+  if (/all exchanges halted/i.test(s)) return "Market is closed today.";
+  let matchedDef = null;
+  for (let i = 0; i < STOCK_DEFS.length; i++) {
+    const d = STOCK_DEFS[i];
+    if (new RegExp("\\b" + d.id + "\\b").test(s)) { matchedDef = d; break; }
+  }
+  if (/^ALERT:/i.test(s) || /default risk/i.test(s)) {
+    return matchedDef ? (matchedDef.name + " may crash!") : "A company may crash!";
+  }
+  if (matchedDef) {
+    for (let i = 0; i < STOCK_NEWS_UP.length; i++) {
+      if (s.includes(STOCK_NEWS_UP[i])) return matchedDef.name + " is up today.";
+    }
+    for (let i = 0; i < STOCK_NEWS_DN.length; i++) {
+      if (s.includes(STOCK_NEWS_DN[i])) return matchedDef.name + " is down today.";
+    }
+  }
+  for (let i = 0; i < STOCK_DEFS.length; i++) {
+    const d = STOCK_DEFS[i];
+    s = s.replace(new RegExp("\\b" + d.id + "\\b", "g"), d.name);
+  }
+  return s;
+}
+function fitHeadlineText(text, maxW) {
+  if (measurePropText(text) <= maxW) return { text, micro: false };
+  if (measureMicroText(text) <= maxW) return { text, micro: true };
+  const words = text.split(" ");
+  let out = "";
+  for (let i = 0; i < words.length; i++) {
+    const cand = out ? (out + " " + words[i]) : words[i];
+    if (measureMicroText(cand + "...") <= maxW) out = cand;
+    else break;
+  }
+  if (out) return { text: out + "...", micro: true };
+  let clipped = text;
+  while (clipped.length > 0 && measureMicroText(clipped + "...") > maxW) clipped = clipped.slice(0, -1);
+  return { text: clipped + "...", micro: true };
+}
+function getMaxBuyShares(price, cash) {
+  if (!price || price <= 0 || !cash || cash <= 0) return 0;
+  let q = Math.max(0, Math.floor(cash / (price * 1.01)) + 1);
+  while (q > 0 && (q * price + getStockFee(q * price)) > cash) q--;
+  return q;
+}
+function getStockQtyOptions(def, mode) {
+  const st = state.stocks || createDefaultStocks();
+  const price = st.prices[def.id] || 0;
+  const held = st.shares[def.id] || 0;
+  const maxBuy = getMaxBuyShares(price, state.cash);
+  const maxQ = mode === "buy" ? maxBuy : held;
+  const defs = [
+    { key: "1", qty: 1 },
+    { key: "10", qty: 10 },
+    { key: "MAX", qty: maxQ }
+  ];
+  return defs.map(o => {
+    const valid = mode === "buy"
+      ? (!st.bankrupt[def.id] && price > 0 && o.qty >= 1 && (o.qty * price + getStockFee(o.qty * price)) <= state.cash)
+      : (o.qty >= 1 && o.qty <= held);
+    const gross = price * o.qty;
+    const fee = o.qty > 0 ? getStockFee(gross) : 0;
+    const total = mode === "buy" ? (gross + fee) : Math.max(0, gross - fee);
+    return {
+      label: o.key === "MAX" ? ("MAX" + (o.qty > 0 ? " (" + o.qty + ")" : "")) : o.key,
+      qty: o.qty,
+      fee,
+      total,
+      valid
+    };
+  });
+}
+
 function openComputer() {
   pcTab = 0; pcBranch = 0; pcSkillIdx = 0;
+  pcStockIdx = 0; pcTradeMode = null; pcTradeQty = 1;
+  pcTradeStep = null; pcTradeCursor = 0; pcTradeConfirmIdx = 0;
+  if (!state.stocks) state.stocks = createDefaultStocks();
   scene = "computer";
 }
 function branchSkills(bi) { return SKILLS.filter(s => s.br === SKILL_BRANCHES[bi]); }
 function reqMet(sk) { return !sk.req || skillLvl(sk.req[0]) >= sk.req[1]; }
 function updateComputer() {
+  if (pcTradeStep) {
+    const def = STOCK_DEFS[pcStockIdx];
+    const st = state.stocks || createDefaultStocks();
+    const price = st.prices[def.id] || 0;
+    const held = st.shares[def.id] || 0;
+    const canBuy = !st.bankrupt[def.id] && price > 0 && getMaxBuyShares(price, state.cash) >= 1;
+    const canSell = held >= 1;
+
+    if (pcTradeStep === "side") {
+      if (just.b) { sfx("back"); pcTradeStep = null; pcTradeMode = null; return; }
+      if (just.up || just.down || just.left || just.right) { pcTradeCursor = 1 - pcTradeCursor; sfx("cursor"); }
+      if (just.a) {
+        const want = pcTradeCursor === 0 ? "buy" : "sell";
+        const ok = want === "buy" ? canBuy : canSell;
+        if (!ok) { sfx("bump"); return; }
+        pcTradeMode = want;
+        pcTradeStep = "qty";
+        const opts = getStockQtyOptions(def, want);
+        const firstOk = opts.findIndex(o => o.valid);
+        pcTradeCursor = firstOk >= 0 ? firstOk : 0;
+        sfx("select");
+      }
+      return;
+    }
+    if (pcTradeStep === "qty") {
+      const opts = getStockQtyOptions(def, pcTradeMode);
+      if (just.b) { sfx("back"); pcTradeStep = "side"; pcTradeCursor = pcTradeMode === "buy" ? 0 : 1; return; }
+      if (just.up) { pcTradeCursor = (pcTradeCursor + 2) % 3; sfx("cursor"); }
+      if (just.down) { pcTradeCursor = (pcTradeCursor + 1) % 3; sfx("cursor"); }
+      if (just.a) {
+        const pick = opts[pcTradeCursor];
+        if (!pick || !pick.valid) { sfx("bump"); return; }
+        pcTradeQty = pick.qty;
+        pcTradeStep = "confirm";
+        pcTradeConfirmIdx = 0;
+        sfx("select");
+      }
+      return;
+    }
+    if (pcTradeStep === "confirm") {
+      if (just.b) { sfx("back"); pcTradeStep = "qty"; return; }
+      if (just.up || just.down || just.left || just.right) { pcTradeConfirmIdx = 1 - pcTradeConfirmIdx; sfx("cursor"); }
+      if (just.a) {
+        if (pcTradeConfirmIdx === 1) { sfx("back"); pcTradeStep = "qty"; return; }
+        const res = pcTradeMode === "buy" ? buyStockShares(def.id, pcTradeQty) : sellStockShares(def.id, pcTradeQty);
+        if (res.ok) { sfx("cash"); pcTradeStep = null; pcTradeMode = null; }
+        else { sfx("bump"); pcTradeStep = "qty"; }
+      }
+      return;
+    }
+  }
   if (just.b) { sfx("back"); scene = "overworld"; return; }
   if (pcTab === 0) {
     const list = branchSkills(pcBranch);
@@ -4825,7 +6425,7 @@ function updateComputer() {
     if (just.right) { pcBranch = (pcBranch + 1) % SKILL_BRANCHES.length; pcSkillIdx = 0; sfx("cursor"); }
     if (just.up) { pcSkillIdx = (pcSkillIdx - 1 + list.length) % list.length; sfx("cursor"); }
     if (just.down) { pcSkillIdx = (pcSkillIdx + 1) % list.length; sfx("cursor"); }
-    if (just.start) { pcTab = (pcTab + 1) % 3; sfx("cursor"); }
+    if (just.start) { pcTab = (pcTab + 1) % 4; sfx("cursor"); }
     if (just.a) {
       const sk = list[pcSkillIdx];
       const lv = skillLvl(sk.id);
@@ -4840,28 +6440,43 @@ function updateComputer() {
       saveGame();
     }
   } else if (pcTab === 1) {
-    if (just.left || just.right || just.start) { pcTab = (just.left ? (pcTab + 2) % 3 : (pcTab + 1) % 3); sfx("cursor"); }
+    if (just.up) { pcStockIdx = (pcStockIdx - 1 + STOCK_DEFS.length) % STOCK_DEFS.length; sfx("cursor"); }
+    if (just.down) { pcStockIdx = (pcStockIdx + 1) % STOCK_DEFS.length; sfx("cursor"); }
+    if (just.left) { pcTab = 0; sfx("cursor"); }
+    if (just.right || just.start) { pcTab = (pcTab + 1) % 4; sfx("cursor"); }
+    if (just.a) {
+      const def = STOCK_DEFS[pcStockIdx];
+      const st = state.stocks || createDefaultStocks();
+      const price = st.prices[def.id] || 0;
+      const canBuy = !st.bankrupt[def.id] && price > 0 && getMaxBuyShares(price, state.cash) >= 1;
+      const canSell = (st.shares[def.id] || 0) >= 1;
+      pcTradeStep = "side";
+      pcTradeMode = null;
+      pcTradeCursor = canBuy ? 0 : (canSell ? 1 : 0);
+      sfx("select");
+    }
+  } else if (pcTab === 2) {
+    if (just.left || just.right || just.start) { pcTab = (just.left ? (pcTab + 3) % 4 : (pcTab + 1) % 4); sfx("cursor"); }
     if (just.a) { openDebtPay("computer"); }
   } else {
-    if (just.left || just.right || just.start) { pcTab = (just.left ? (pcTab + 2) % 3 : (pcTab + 1) % 3); sfx("cursor"); }
+    if (just.left || just.right || just.start) { pcTab = (just.left ? (pcTab + 3) % 4 : (pcTab + 1) % 4); sfx("cursor"); }
   }
 }
 function drawComputer() {
   // Retro green/slate CRT PC frame
   ctx.fillStyle = "#182420"; ctx.fillRect(0, 0, W, H);
   drawBox(3, 3, W - 6, H - 6, "#e8f0e4", "#101818", "#508068");
-  // Tabs
-  ["SKILLS", "DEBT", "STATS"].forEach((t, i) => {
-    const tx = 8 + i * 48;
+  // 4 Tabs
+  ["SKILLS", "STOCKS", "DEBT", "STATS"].forEach((t, i) => {
+    const tx = 6 + i * 37;
     ctx.fillStyle = i === pcTab ? "#186848" : "#b8ccb8";
-    ctx.fillRect(tx, 7, 44, 11);
-    drawText(t, tx + 22, 10, i === pcTab ? "#f8f8f0" : "#182820", "center");
+    ctx.fillRect(tx, 7, 35, 11);
+    drawText(t, tx + 17.5, 10, i === pcTab ? "#f8f8f0" : "#182820", "center");
   });
   drawText(fmtCompact(state.cash), W - 8, 22, "#187840", "right");
 
   if (pcTab === 0) {
     drawText("HOME PC", 8, 22, "#183828");
-    // Branch selector strip
     const bName = SKILL_BRANCHES[pcBranch];
     ctx.fillStyle = "#203830"; ctx.fillRect(8, 31, W - 16, 11);
     drawText("\u25C0 " + bName + " \u25B6", 80, 34, "#ffe868", "center");
@@ -4877,7 +6492,6 @@ function drawComputer() {
         drawText("\u25B6", 8, y + 2, "#141418");
       }
       drawText(sk.name, 16, y, ok ? "#141418" : "#788078");
-      // Level pips
       for (let p = 0; p < Math.min(sk.max, 10); p++) {
         ctx.fillStyle = p < lv ? "#20a050" : "#a8b4a8";
         ctx.fillRect(78 + p * 5, y + 1, 4, 4);
@@ -4889,6 +6503,187 @@ function drawComputer() {
     }
     drawText("A:BUY START:TAB B:EXIT", 80, 129, "#405848", "center");
   } else if (pcTab === 1) {
+    const st = state.stocks || createDefaultStocks();
+    const pVal = getPortfolioValue();
+
+    // Clean cream & dark forest green frame matching reference
+    ctx.fillStyle = "#082818"; ctx.fillRect(0, 0, W, H);
+    drawBox(2, 2, W - 4, H - 4, "#f8f8e4", "#0c321e", "#50785c");
+
+    // Tabs (SKILLS / STOCKS / DEBT / STATS)
+    const tabLabels = ["SKILLS", "STOCKS", "DEBT", "STATS"];
+    const tabCenters = [22, 60, 99, 137];
+    ctx.fillStyle = "#0c321e";
+    ctx.fillRect(3, 17, W - 6, 2);
+    for (let i = 0; i < 4; i++) {
+      if (i === 1) {
+        ctx.fillStyle = "#0c4e28";
+        ctx.fillRect(42, 4, 36, 14);
+        ctx.fillRect(43, 3, 34, 1);
+        drawPropText(tabLabels[i], tabCenters[i], 8, "#f8f8f0", "center");
+      } else {
+        drawPropText(tabLabels[i], tabCenters[i], 8, "#0e2216", "center");
+      }
+    }
+
+    // One plain line below tabs: Cash $X   Your stocks $Y
+    drawPropText("Cash " + fmtCompact(state.cash), 8, 22, "#0e2016");
+    drawPropText("Your stocks " + fmtCompact(pVal), W - 8, 22, "#0e2016", "right");
+
+    // Plain daily news headline bar (never clipped)
+    drawBox(6, 31, W - 12, 12, "#082a1a", "#041810", "#1c4a32");
+    const fittedNews = fitHeadlineText(formatStockHeadline(st.news), W - 20);
+    if (fittedNews.micro) drawMicroText(fittedNews.text, 10, 35, "#f4f8ec");
+    else drawPropText(fittedNews.text, 10, 34, "#f4f8ec");
+
+    // Left panel: 6 companies (name, price, arrow + %)
+    drawBox(4, 46, 86, 74, "#f8f8e4", "#0c321e", "#50785c");
+    for (let i = 0; i < STOCK_DEFS.length; i++) {
+      const def = STOCK_DEFS[i];
+      const ry = 51 + i * 11;
+      const sel = i === pcStockIdx;
+      const bkr = !!st.bankrupt[def.id];
+      const price = st.prices[def.id] || 0;
+      const histRaw = Array.isArray(st.history[def.id]) && st.history[def.id].length > 0 ? st.history[def.id] : [def.base];
+      const prevP = histRaw.length >= 2 ? histRaw[histRaw.length - 2] : price;
+      const pct = prevP > 0 ? Math.round(((price - prevP) / prevP) * 100) : 0;
+
+      if (sel) {
+        ctx.fillStyle = "#ccecc4";
+        ctx.fillRect(6, ry - 2, 82, 9);
+        drawMicroText("\u25B6", 7, ry, "#0e2016");
+      }
+      drawMicroText(def.name, 12, ry, bkr ? "#788078" : "#0e2016");
+      if (bkr) {
+        drawMicroText("BKR", 87, ry, "#b82828", "right");
+      } else {
+        drawMicroText("$" + price, 67, ry, "#0e2016", "right");
+        const up = pct >= 0;
+        const mvCol = up ? "#189e3c" : "#cc2828";
+        const mvTxt = (up ? "\u25B2" : "\u25BC") + Math.abs(pct) + "%";
+        drawMicroText(mvTxt, 87, ry, mvCol, "right");
+      }
+    }
+
+    // Right panel: selected company 7-day connected line chart
+    const selDef = STOCK_DEFS[pcStockIdx];
+    const selHeld = st.shares[selDef.id] || 0;
+    const rawH = Array.isArray(st.history[selDef.id]) && st.history[selDef.id].length > 0 ? st.history[selDef.id].slice(-7) : [st.prices[selDef.id] || selDef.base];
+    const hist7 = rawH.slice();
+    while (hist7.length < 7) hist7.unshift(hist7[0]);
+    const weekUp = hist7[hist7.length - 1] >= hist7[0];
+    const lineCol = weekUp ? "#38e858" : "#f04848";
+    const dotCore = weekUp ? "#b8ffbe" : "#ffc0c0";
+
+    drawBox(92, 46, 64, 74, "#f8f8e4", "#0c321e", "#50785c");
+    if (measurePropText(selDef.name) <= 58) drawPropText(selDef.name, 124, 50, "#0e2016", "center");
+    else drawMicroText(selDef.name, 124, 51, "#0e2016", "center");
+
+    const gx = 97, gy = 58, gw = 54, gh = 39;
+    ctx.fillStyle = "#082414"; ctx.fillRect(gx, gy, gw, gh);
+    ctx.fillStyle = "#04140c";
+    ctx.fillRect(gx, gy, gw, 1); ctx.fillRect(gx, gy + gh - 1, gw, 1);
+    ctx.fillRect(gx, gy, 1, gh); ctx.fillRect(gx + gw - 1, gy, 1, gh);
+    ctx.fillStyle = "#18442c";
+    ctx.fillRect(gx + 1, gy + 1, gw - 2, 1); ctx.fillRect(gx + 1, gy + gh - 2, gw - 2, 1);
+    ctx.fillRect(gx + 1, gy + 1, 1, gh - 2); ctx.fillRect(gx + gw - 2, gy + 1, 1, gh - 2);
+
+    const minP = Math.min(...hist7);
+    const maxP = Math.max(...hist7);
+    const flat = maxP === minP;
+    const pts = [];
+    for (let i = 0; i < 7; i++) {
+      const px = gx + 5 + Math.round((i / 6) * (gw - 11));
+      const py = flat
+        ? (gy + Math.floor(gh / 2) - 1)
+        : (gy + gh - 7 - Math.round(((hist7[i] - minP) / (maxP - minP)) * (gh - 14)));
+      pts.push({ x: px, y: py });
+    }
+    for (let i = 1; i < pts.length; i++) {
+      drawThickPixelLine(pts[i - 1].x, pts[i - 1].y, pts[i].x, pts[i].y, lineCol);
+    }
+    for (let i = 0; i < pts.length; i++) {
+      ctx.fillStyle = lineCol;
+      ctx.fillRect(pts[i].x - 1, pts[i].y - 1, 3, 3);
+      ctx.fillStyle = dotCore;
+      ctx.fillRect(pts[i].x, pts[i].y, 1, 1);
+    }
+
+    drawMicroText("7 days ago \u2014 Today", 124, 100, "#244030", "center");
+    const ownTxt = "You own: " + selHeld;
+    if (measurePropText(ownTxt) <= 58) drawPropText(ownTxt, 124, 108, "#0e2016", "center");
+    else drawMicroText(ownTxt, 124, 109, "#0e2016", "center");
+
+    // Bottom plain controls bar
+    drawBox(4, 122, 152, 15, "#f8f8e4", "#0c321e", "#50785c");
+    drawPropText("A: Buy/Sell   B: Back", 10, 127, "#0e2016");
+
+    // Simple 3-step Buy/Sell modal
+    if (pcTradeStep) {
+      const price = st.prices[selDef.id] || 0;
+      const canBuy = !st.bankrupt[selDef.id] && price > 0 && getMaxBuyShares(price, state.cash) >= 1;
+      const canSell = selHeld >= 1;
+
+      if (pcTradeStep === "side") {
+        drawBox(22, 42, 116, 60, "#f8f8e4", "#0c321e", "#50785c");
+        drawPropText(selDef.name, 80, 48, "#0e2016", "center");
+        drawMicroText(st.bankrupt[selDef.id] ? "Bankrupt" : ("You own: " + selHeld), 80, 57, st.bankrupt[selDef.id] ? "#b82828" : "#3a5442", "center");
+        const sides = [
+          { label: "BUY", ok: canBuy },
+          { label: "SELL", ok: canSell }
+        ];
+        for (let i = 0; i < 2; i++) {
+          const sy = 67 + i * 12;
+          if (pcTradeCursor === i) {
+            ctx.fillStyle = "#ccecc4";
+            ctx.fillRect(30, sy - 2, 100, 10);
+            drawMicroText("\u25B6", 34, sy + 1, sides[i].ok ? "#0e2016" : "#808c84");
+          }
+          drawPropText(sides[i].label, 80, sy, sides[i].ok ? "#0e2016" : "#889488", "center");
+        }
+        const sideHint = (canBuy || canSell) ? "A: Pick   B: Back" : (st.bankrupt[selDef.id] ? "Bankrupt   B: Back" : "Not enough cash  B: Back");
+        drawMicroText(sideHint, 80, 92, "#3a5442", "center");
+      } else if (pcTradeStep === "qty") {
+        const opts = getStockQtyOptions(selDef, pcTradeMode);
+        drawBox(16, 36, 128, 76, "#f8f8e4", "#0c321e", "#50785c");
+        drawPropText((pcTradeMode === "buy" ? "Buy " : "Sell ") + selDef.name, 80, 42, pcTradeMode === "buy" ? "#147034" : "#a82428", "center");
+        for (let i = 0; i < opts.length; i++) {
+          const o = opts[i];
+          const oy = 55 + i * 13;
+          if (pcTradeCursor === i) {
+            ctx.fillStyle = "#ccecc4";
+            ctx.fillRect(22, oy - 2, 116, 11);
+            drawMicroText("\u25B6", 25, oy + 1, o.valid ? "#0e2016" : "#808c84");
+          }
+          drawPropText(o.label, 33, oy, o.valid ? "#0e2016" : "#889488");
+          const amtTxt = o.qty > 0 ? fmtCompact(o.total) : "-";
+          drawPropText(amtTxt, 134, oy, o.valid ? (pcTradeMode === "buy" ? "#0e2016" : "#147034") : "#889488", "right");
+        }
+        drawMicroText("Includes 1% fee", 80, 95, "#3a5442", "center");
+        drawMicroText("A: Next   B: Back", 80, 102, "#3a5442", "center");
+      } else if (pcTradeStep === "confirm") {
+        const gross = price * pcTradeQty;
+        const fee = getStockFee(gross);
+        const total = pcTradeMode === "buy" ? (gross + fee) : Math.max(0, gross - fee);
+        const promptTxt = (pcTradeMode === "buy" ? "Buy " : "Sell ") + pcTradeQty + " for " + fmtMoney(total) + "?";
+        drawBox(14, 44, 132, 58, "#f8f8e4", "#0c321e", "#50785c");
+        if (measurePropText(promptTxt) <= 122) drawPropText(promptTxt, 80, 52, "#0e2016", "center");
+        else drawMicroText(promptTxt, 80, 53, "#0e2016", "center");
+        drawMicroText("Includes " + fmtMoney(fee) + " fee", 80, 62, "#3a5442", "center");
+        const yn = ["YES", "NO"];
+        for (let i = 0; i < 2; i++) {
+          const bx = 34 + i * 50;
+          if (pcTradeConfirmIdx === i) {
+            ctx.fillStyle = "#ccecc4";
+            ctx.fillRect(bx, 73, 42, 13);
+            drawMicroText("\u25B6", bx + 4, 77, "#0e2016");
+          }
+          drawPropText(yn[i], bx + 23, 76, i === 0 ? "#147034" : "#0e2016", "center");
+        }
+        drawMicroText("A: OK   B: Back", 80, 91, "#3a5442", "center");
+      }
+    }
+  } else if (pcTab === 2) {
     drawText("DEBT PAYMENT", 80, 38, "#982838", "center");
     drawText("OWED: " + fmtMoney(getDebtLeft()), 12, 54, "#a82028");
     drawText("PAID: " + fmtMoney(state.debtPaid), 12, 66, "#187840");
@@ -5485,8 +7280,10 @@ function drawEnding() {
   drawText("BIGGEST WIN: " + fmtCompact(state.stats.biggestWin), 16, 78, fg);
   drawText("GAMES PLAYED:" + state.stats.gamesPlayed, 16, 90, fg);
   drawText("FAMILY HAPPY:" + (state.familyLeft ? "LEFT" : state.stats.finalHappiness + "%"), 16, 102, fg);
+  const endShark = getSharkBalance();
+  if (endShark > 0) drawText("SHARK OWED:  " + fmtCompact(endShark), 16, 112, "#e84858");
 
-  drawText("A:NEW GAME  B:TITLE", 80, 122, won ? "#285098" : "#f0c860", "center");
+  drawText("A:NEW GAME  B:TITLE", 80, 124, won ? "#285098" : "#f0c860", "center");
 }
 
 // ============================================================================
@@ -7431,19 +9228,22 @@ function triggerCollectorVisit(dayNum, afterCb) {
       ];
       outcome = "SATISFIED";
     } else {
-      const take = Math.floor(Math.max(0, state.cash) * 0.15);
+      const sharkBal = getSharkBalance();
+      const extraPct = sharkBal > 0 ? 0.05 : 0;
+      const take = Math.floor(Math.max(0, state.cash) * (0.15 + extraPct));
       lines = [
         { s: "VANCE", t: "Ten days gone. " + fmtMoney(debtLeft) + " left, " + daysLeft + " days left." },
-        { s: "VANCE", t: "Not even ten percent paid? That insults my patience." },
-        { s: "VANCE", t: "I'm taking " + fmtMoney(take) + " as good faith. Applied to the tab." },
-        { s: "VANCE", t: "Don't make me leave another mark on Day 20." }
+        { s: "VANCE", t: "Not even ten percent paid? That insults my patience." }
       ];
-      outcome = "-" + fmtCompact(take) + " H-10";
+      if (sharkBal > 0) lines.push({ s: "VANCE", t: "And I hear you're borrowing from Mr. Gray (" + fmtMoney(sharkBal) + "). That costs extra." });
+      lines.push({ s: "VANCE", t: "I'm taking " + fmtMoney(take) + " as good faith. Applied to the tab." });
+      lines.push({ s: "VANCE", t: "Don't make me leave another mark on Day 20." });
+      outcome = "-" + fmtCompact(take) + (sharkBal > 0 ? " H-15" : " H-10");
       penaltyFn = () => {
-        const amt = Math.min(Math.floor(Math.max(0, state.cash) * 0.15), getDebtLeft());
+        const amt = Math.min(Math.floor(Math.max(0, state.cash) * (0.15 + extraPct)), getDebtLeft());
         state.cash -= amt;
         state.debtPaid += amt;
-        if (!state.familyLeft) state.happiness = Math.max(0, state.happiness - 10);
+        if (!state.familyLeft) state.happiness = Math.max(0, state.happiness - (sharkBal > 0 ? 15 : 10));
       };
     }
   } else if (dayNum === 20) {
@@ -7456,19 +9256,22 @@ function triggerCollectorVisit(dayNum, afterCb) {
       ];
       outcome = "PASSED";
     } else {
-      const take = Math.floor(Math.max(0, state.cash) * 0.25);
+      const sharkBal = getSharkBalance();
+      const extraPct = sharkBal > 0 ? 0.05 : 0;
+      const take = Math.floor(Math.max(0, state.cash) * (0.25 + extraPct));
       lines = [
         { s: "VANCE", t: "Twenty days burned. " + fmtMoney(debtLeft) + " left. " + daysLeft + " days." },
-        { s: "VANCE", t: "Under forty percent? You're begging to lose everything." },
-        { s: "VANCE", t: "I'm taking " + fmtMoney(take) + " now toward the debt." },
-        { s: "INFO",  t: "You're not sleeping well. Max energy -10 for 3 days." }
+        { s: "VANCE", t: "Under forty percent? You're begging to lose everything." }
       ];
-      outcome = "-" + fmtCompact(take) + " H-15 E-10";
+      if (sharkBal > 0) lines.push({ s: "VANCE", t: "Running to Mr. Gray (" + fmtMoney(sharkBal) + ") won't save you. I'm taking more." });
+      lines.push({ s: "VANCE", t: "I'm taking " + fmtMoney(take) + " now toward the debt." });
+      lines.push({ s: "INFO",  t: "You're not sleeping well. Max energy -10 for 3 days." });
+      outcome = "-" + fmtCompact(take) + (sharkBal > 0 ? " H-20 E-10" : " H-15 E-10");
       penaltyFn = () => {
-        const amt = Math.min(Math.floor(Math.max(0, state.cash) * 0.25), getDebtLeft());
+        const amt = Math.min(Math.floor(Math.max(0, state.cash) * (0.25 + extraPct)), getDebtLeft());
         state.cash -= amt;
         state.debtPaid += amt;
-        if (!state.familyLeft) state.happiness = Math.max(0, state.happiness - 15);
+        if (!state.familyLeft) state.happiness = Math.max(0, state.happiness - (sharkBal > 0 ? 20 : 15));
         state.energyCapPenaltyDays = 3;
         state.energy = Math.min(state.energy, getMaxEnergy());
       };
@@ -8399,29 +10202,44 @@ function getBillyProposedBet() {
   return Math.max(10, Math.min(Math.floor(state.cash), clamped));
 }
 
+function giveBillyStockTip() {
+  if (!state.stocks) state.stocks = createDefaultStocks();
+  if (state.billy.tipDay === state.day) {
+    say({ s: "BILLY", t: "Already gave you a market whisper today. Try me tomorrow." });
+    return;
+  }
+  const alive = STOCK_DEFS.filter(d => !state.stocks.bankrupt[d.id]);
+  if (alive.length === 0) {
+    say({ s: "BILLY", t: "Nothing left to bet on in that ticker tape." });
+    return;
+  }
+  const pick = alive[Math.floor(Math.random() * alive.length)];
+  const dir = Math.random() < 0.5 ? 1 : -1;
+  const accurate = Math.random() < 0.5; // Exact 50% accuracy!
+  state.billy.tipDay = state.day;
+  state.stocks.pendingTip = { id: pick.id, dir, accurate, dayGiven: state.day };
+  saveGame();
+  say({ s: "BILLY", t: "Between us? Watch " + pick.id + " tomorrow morning. I'd bet it's going " + (dir > 0 ? "UP." : "DOWN.") + " Just don't blame me if I'm wrong." });
+}
+
 function openBillyDoyle() {
   const offerChallenge = () => {
+    const opts = [];
     const bet = getBillyProposedBet();
-    if (state.billy.challengeDay === state.day) {
-      say({ s: "BILLY", t: "One hand a day, pal. Come back tomorrow." });
-      return;
+    if (state.billy.challengeDay !== state.day && bet >= 10) {
+      opts.push({ label: "PLAY " + fmtCompact(bet), cb: () => startBillyDuel(bet) });
+      if (bet * 2 <= state.cash) opts.push({ label: "RAISE " + fmtCompact(bet * 2), cb: () => startBillyDuel(bet * 2) });
     }
-    if (bet < 10) {
-      say({ s: "BILLY", t: "Come back when you've got ten bucks to put on the felt." });
-      return;
-    }
-    const opts = [
-      { label: "ACCEPT " + fmtCompact(bet), cb: () => startBillyDuel(bet) }
-    ];
-    if (bet * 2 <= state.cash) {
-      opts.push({ label: "RAISE " + fmtCompact(bet * 2), cb: () => startBillyDuel(bet * 2) });
-    }
-    opts.push({ label: "DECLINE", cb: () => {
+    opts.push({ label: state.billy.tipDay === state.day ? "TIP (USED)" : "STOCK TIP?", dim: state.billy.tipDay === state.day, cb: () => giveBillyStockTip() });
+    opts.push({ label: "LEAVE", cb: () => {
       sfx("back");
       say({ s: "BILLY", t: "Smart to fold? Or just scared? Either way, house keeps its seat." });
     }});
-    say({ s: "BILLY", t: "One hand of blackjack each vs the dealer. Higher hand takes " + fmtMoney(bet) + "?" }, () => {
-      askChoice("VS BILLY", opts, () => {
+    const line = (state.billy.challengeDay === state.day)
+      ? "One hand a day, pal. Want a market tip instead?"
+      : (bet < 10 ? "Come back with ten bucks for cards, or ask about the market." : "One hand of blackjack each vs the dealer for " + fmtMoney(bet) + "?");
+    say({ s: "BILLY", t: line }, () => {
+      askChoice("BILLY DOYLE", opts, () => {
         say({ s: "BILLY", t: "Walk away then. Felt waits." });
       });
     });
