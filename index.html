@@ -189,6 +189,15 @@ const START_MINUTE = 420; // 7:00 AM
 // ============================================================================
 const PATCH_NOTES = [
   {
+    version: "1.2",
+    title: "GAS STATION SHOP",
+    notes: [
+      "The gas station now sells items: On The House, Grave Shift, Double Down Cola, and Dead Heat.",
+      "Rare finds: Coffin Keychain (double luck for 24 hours) and Blue-Light Glasses (half energy costs, forever).",
+      "Energy bar now shows during casino games."
+    ]
+  },
+  {
     version: "1.1",
     title: "STORY PRESSURE",
     notes: [
@@ -338,8 +347,22 @@ function createDefaultState() {
       bannedGame: null,
       noBedTonight: false,
       freeBetToken: 0,
-      freeBetUsed: false
+      freeBetUsed: false,
+      onTheHouseActive: false,
+      doubleDownActive: false,
+      deadHeatActive: false,
+      coffinKeychainMinutes: 0
     },
+    inventory: {
+      onTheHouse: 0,
+      doubleDownCola: 0,
+      deadHeat: 0,
+      coffinKeychain: 0
+    },
+    equipment: {
+      blueLightGlasses: false
+    },
+    graveShiftBoughtToday: 0,
     pendingLoans: [],
     billy: {
       met: false,
@@ -360,7 +383,8 @@ function createDefaultState() {
 
 let state = createDefaultState();
 let displayCash = 10;
-let scene = "title"; // title, cutscene, overworld, startMenu, helpMenu, patchNotes, eventLog, billyDuel, computer, cashier, elevator, workShift, scratcher, casinoGame, ending
+let displayEnergy = 100;
+let scene = "title"; // title, cutscene, overworld, startMenu, helpMenu, patchNotes, eventLog, shop, inventory, billyDuel, computer, cashier, elevator, workShift, scratcher, casinoGame, ending
 let fadeAlpha = 0, fadeDir = 0, fadeSpeed = 3.5, fadeMid = null;
 let flashTimer = 0, flashColor = "#ffffff", shakeTimer = 0, shakeMag = 0;
 let globalTime = 0;
@@ -461,6 +485,7 @@ function getLuckShift() {
   if (!state.familyLeft && state.happiness < 30) l -= 0.005;
   if (state.activeEffects && state.activeEffects.luckToday) l += state.activeEffects.luckToday;
   if (state.billy && state.billy.luckyChip) l += 0.01;
+  if (state.activeEffects && state.activeEffects.coffinKeychainMinutes > 0 && l > 0) l *= 2;
   return Math.max(-0.005, Math.min(0.06, l));
 }
 function getPenthouseBonus() { return 0.05 + skillLvl("royalty") * 0.01; }
@@ -529,6 +554,9 @@ function loadGame() {
     state.eventHistory = Array.isArray(d.eventHistory) ? d.eventHistory : [];
     state.eventRecent = Object.assign({}, d.eventRecent || {});
     state.activeEffects = Object.assign(def.activeEffects, d.activeEffects || {});
+    state.inventory = Object.assign(def.inventory, d.inventory || {});
+    state.equipment = Object.assign(def.equipment, d.equipment || {});
+    if (typeof state.graveShiftBoughtToday !== "number") state.graveShiftBoughtToday = 0;
     state.pendingLoans = Array.isArray(d.pendingLoans) ? d.pendingLoans : [];
     state.billy = Object.assign(def.billy, d.billy || {});
     state.stats = Object.assign(def.stats, d.stats || {});
@@ -545,6 +573,7 @@ function loadGame() {
     activeCollectorDay = null;
     activeCollectorFinish = null;
     displayCash = state.cash;
+    displayEnergy = state.energy;
     return true;
   } catch (e) { return false; }
 }
@@ -2138,7 +2167,11 @@ function payDebt(amount) {
 }
 
 function getEnergyCost(amount) {
-  return amount * getDrainMult();
+  let c = amount * getDrainMult();
+  if (state.equipment && state.equipment.blueLightGlasses) {
+    c = Math.max(1, Math.ceil((c / 2) - 1e-9));
+  }
+  return c;
 }
 function hasEnergy(amount) {
   return state.energy + 1e-6 >= getEnergyCost(amount);
@@ -2265,10 +2298,14 @@ function advanceToNextDay(passedOut) {
   state.day += 1;
   state.minute = START_MINUTE;
   state.shiftsToday = 0;
+  state.graveShiftBoughtToday = 0;
   state.tiredWarned = false;
 
-  // Expire daily temporary effects & decrement multi-day energy cap penalty
+  // Expire daily temporary effects (inventory & Coffin Keychain timer DO NOT expire at sleep!)
   const sleptOnCouch = !!(state.activeEffects && state.activeEffects.noBedTonight);
+  if (state.activeEffects.onTheHouseActive) { state.activeEffects.onTheHouseActive = false; msgs.push("ON THE HOUSE expired."); }
+  if (state.activeEffects.doubleDownActive) { state.activeEffects.doubleDownActive = false; msgs.push("DOUBLE DOWN COLA went flat."); }
+  if (state.activeEffects.deadHeatActive) { state.activeEffects.deadHeatActive = false; msgs.push("DEAD HEAT wore off."); }
   state.activeEffects.luckToday = 0;
   state.activeEffects.bannedGame = null;
   state.activeEffects.noBedTonight = false;
@@ -2347,6 +2384,7 @@ function recordGameResult(bet, totalPayout, isWinBonusEligible) {
 function startOpeningCutscene() {
   state = createDefaultState();
   displayCash = state.cash;
+  displayEnergy = state.energy;
   state.cutsceneDone = true;
   cutsceneVance = { x: 4, y: 7, dir: "up", kind: "vance" };
   scene = "cutscene";
@@ -2375,7 +2413,7 @@ function interact() {
   const npc = NPCS.find(n => n.map === mapId && npcVisible(n) && n.x === x && n.y === y);
   if (npc) {
     sfx("select");
-    if (npc.id === "rick") { openWorkShift(); return; }
+    if (npc.id === "rick") { openGasCounter(); return; }
     if (npc.kind === "cashier") { openCashier(); return; }
     if (npc.kind === "billy") { openBillyDoyle(); return; }
     if (npc.id === "elena" && state.familyRequest && !state.familyRequest.handled) { promptFamilyRequest(); return; }
@@ -2392,7 +2430,7 @@ function interact() {
   } else if (tile === "U") {
     sfx("select"); openComputer();
   } else if (tile === "M") {
-    sfx("select"); openWorkShift();
+    sfx("select"); openGasCounter();
   } else if (tile === "J") {
     sfx("select"); openScratcher();
   } else if (tile === "$") {
@@ -2596,6 +2634,7 @@ function openStartMenu() {
 function getStartItems() {
   return [
     "RESUME",
+    "ITEMS",
     "EVENTS",
     "PATCH NOTES",
     "SAVE",
@@ -2613,6 +2652,7 @@ function updateStartMenu() {
     sfx("select");
     const picked = items[startCursor];
     if (picked === "RESUME") scene = "overworld";
+    else if (picked === "ITEMS") openInventory("startMenu");
     else if (picked === "EVENTS") openEventLog();
     else if (picked === "PATCH NOTES") openPatchNotes("startMenu");
     else if (picked === "SAVE") {
@@ -2630,7 +2670,15 @@ function updateStartMenu() {
 function getActiveEffectTags() {
   const tags = [];
   const ef = state.activeEffects || {};
-  if (ef.luckToday > 0) tags.push("LUCK+" + (ef.luckToday * 100).toFixed(1) + "% (1D)");
+  if (ef.onTheHouseActive) tags.push("FREE BET(1G)");
+  if (ef.doubleDownActive) tags.push("2X WIN(1D)");
+  if (ef.deadHeatActive) tags.push("DEAD HT(1D)");
+  if (ef.coffinKeychainMinutes > 0) {
+    const hrs = Math.max(1, Math.ceil(ef.coffinKeychainMinutes / 60));
+    tags.push("KEY2XL(" + hrs + "H)");
+  }
+  if (state.equipment && state.equipment.blueLightGlasses) tags.push("GLS:E/2");
+  if (ef.luckToday > 0) tags.push("LUCK+" + (ef.luckToday * 100).toFixed(1) + "%");
   if (ef.compGamesLeft > 0) tags.push("COMP:" + ef.compGamesLeft + "G");
   if (ef.bannedGame) tags.push("BAN:" + GAME_META[ef.bannedGame].label.slice(0,4) + "(1D)");
   if (ef.noBedTonight) tags.push("COUCH(1N)");
@@ -2890,7 +2938,8 @@ function drawComputer() {
     drawText("PH BONUS:   +" + Math.round(getPenthouseBonus()*100) + "%", 12, 98, "#986810");
     drawText("HAPPINESS:  " + (state.familyLeft ? "LEFT" : Math.round(state.happiness)+"%"), 12, 108, "#141418");
     const chipTxt = state.billy && state.billy.luckyChip ? "CHIP:+1%L" : ("BILLY:" + (state.billy ? state.billy.wins : 0) + "/3");
-    drawText("REB:" + (skillLvl("rebate") ? "2%" : "0%") + " " + chipTxt, 12, 118, state.billy && state.billy.luckyChip ? "#986810" : "#141418");
+    const glsTxt = state.equipment && state.equipment.blueLightGlasses ? " GLS" : "";
+    drawText("REB:" + (skillLvl("rebate") ? "2%" : "0%") + " " + chipTxt + glsTxt, 12, 118, (state.billy && state.billy.luckyChip) || glsTxt ? "#986810" : "#141418");
     drawText("LR/START:TAB B:EXIT", 80, 129, "#405848", "center");
   }
 }
@@ -2952,6 +3001,313 @@ function openElevator() {
     };
   });
   askChoice("FLOOR?", opts, () => {});
+}
+
+// --- GAS STATION COUNTER, SHOP & ITEMS ---
+const SHOP_ITEMS = [
+  { id: "onTheHouse",       name: "ON THE HOUSE",       shortName: "ON THE HOUSE",  kind: "consumable", invKey: "onTheHouse",     activeKey: "onTheHouseActive",      scalePct: 0.30, desc: "Next game FREE at floor max bet." },
+  { id: "graveShift",       name: "GRAVE SHIFT",        shortName: "GRAVE SHIFT",   kind: "instant",    price: 15,                                                     desc: "Restores +30 Energy (max 3/day)." },
+  { id: "doubleDownCola",   name: "DOUBLE DOWN COLA",   shortName: "DBL DOWN COLA", kind: "consumable", invKey: "doubleDownCola", activeKey: "doubleDownActive",      scalePct: 0.20, desc: "First win pays 2x (exp. at sleep)." },
+  { id: "deadHeat",         name: "DEAD HEAT",          shortName: "DEAD HEAT",     kind: "consumable", invKey: "deadHeat",       activeKey: "deadHeatActive",        scalePct: 0.15, desc: "First loss=push (exp. at sleep)." },
+  { id: "coffinKeychain",   name: "COFFIN KEYCHAIN",    shortName: "COFFIN KEY",    kind: "consumable", invKey: "coffinKeychain", activeKey: "coffinKeychainMinutes", price: 25000, desc: "2x luck for 24h game clock." },
+  { id: "blueLightGlasses", name: "BLUE-LIGHT GLASSES", shortName: "BLUE GLASSES",  kind: "equipment",  equipKey: "blueLightGlasses", price: 75000,                        desc: "Halves all energy costs forever." }
+];
+
+function getShopItem(id) {
+  return SHOP_ITEMS.find(it => it.id === id) || null;
+}
+
+function getItemPrice(id) {
+  const it = getShopItem(id);
+  if (!it) return 0;
+  if (it.scalePct) {
+    const fl = getHighestUnlockedFloor();
+    return Math.round(FLOORS[fl].maxBet * it.scalePct);
+  }
+  return it.price;
+}
+
+function getOwnedConsumableIds() {
+  const inv = state.inventory || {};
+  return SHOP_ITEMS.filter(it => it.kind === "consumable" && (inv[it.invKey] || 0) > 0).map(it => it.id);
+}
+
+let pendingCasinoOpen = null;
+let shopCursor = 0, shopConfirm = false, shopMsg = "";
+let invCursor = 0, invReturn = "startMenu", invMsg = "";
+
+function openGasCounter() {
+  askChoice("QUICK-STOP", [
+    { label: "WORK SHIFT", cb: openWorkShift },
+    { label: "BUY SCRATCHERS", cb: openScratcher },
+    { label: "SHOP", cb: openShop },
+    { label: "LEAVE", cb: () => {} }
+  ], () => {});
+}
+
+function openShop() {
+  shopCursor = 0;
+  shopConfirm = false;
+  shopMsg = "";
+  scene = "shop";
+}
+
+function updateShop() {
+  if (shopMsg) {
+    if (just.a || just.b) { sfx("cursor"); shopMsg = ""; }
+    return;
+  }
+  const it = SHOP_ITEMS[shopCursor];
+  if (shopConfirm) {
+    if (just.b) { sfx("back"); shopConfirm = false; return; }
+    if (just.a) {
+      const price = getItemPrice(it.id);
+      if (it.id === "graveShift" && (state.graveShiftBoughtToday || 0) >= 3) {
+        sfx("bump"); shopConfirm = false; shopMsg = "You've had enough, friend."; return;
+      }
+      if (it.kind === "equipment" && state.equipment[it.equipKey]) {
+        sfx("bump"); shopConfirm = false; shopMsg = "Already owned!"; return;
+      }
+      if (it.kind === "consumable" && (state.inventory[it.invKey] || 0) >= 1) {
+        sfx("bump"); shopConfirm = false; shopMsg = "Already carrying one!"; return;
+      }
+      if (state.cash < price) {
+        sfx("bump"); shopConfirm = false; shopMsg = "Not enough cash!"; return;
+      }
+      state.cash -= price;
+      if (it.id === "graveShift") {
+        state.graveShiftBoughtToday = (state.graveShiftBoughtToday || 0) + 1;
+        state.energy = Math.min(getMaxEnergy(), state.energy + 30);
+        if (state.energy > 25) state.tiredWarned = false;
+        shopMsg = "+30 Energy! (" + state.graveShiftBoughtToday + "/3 today)";
+      } else if (it.kind === "consumable") {
+        state.inventory[it.invKey] = 1;
+        shopMsg = "Bought " + it.shortName + "!";
+      } else if (it.kind === "equipment") {
+        state.equipment[it.equipKey] = true;
+        shopMsg = "Owned " + it.shortName + "!";
+      }
+      sfx("win");
+      shopConfirm = false;
+      saveGame();
+    }
+    return;
+  }
+  if (just.up) { shopCursor = (shopCursor - 1 + SHOP_ITEMS.length) % SHOP_ITEMS.length; sfx("cursor"); }
+  if (just.down) { shopCursor = (shopCursor + 1) % SHOP_ITEMS.length; sfx("cursor"); }
+  if (just.b) { sfx("back"); scene = "overworld"; return; }
+  if (just.a) {
+    if (it.id === "graveShift" && (state.graveShiftBoughtToday || 0) >= 3) {
+      sfx("bump"); shopMsg = "You've had enough, friend."; return;
+    }
+    if (it.kind === "equipment" && state.equipment[it.equipKey]) {
+      sfx("bump"); shopMsg = "Already owned!"; return;
+    }
+    if (it.kind === "consumable" && (state.inventory[it.invKey] || 0) >= 1) {
+      sfx("bump"); shopMsg = "Already carrying one!"; return;
+    }
+    if (state.cash < getItemPrice(it.id)) {
+      sfx("bump"); shopMsg = "Not enough cash!"; return;
+    }
+    sfx("select");
+    shopConfirm = true;
+  }
+}
+
+function drawShop() {
+  ctx.fillStyle = "#141824";
+  ctx.fillRect(0, 0, W, H);
+
+  // Header bar: SHOP + live cash
+  drawBox(4, 4, W - 8, 16);
+  drawText("SHOP", 9, 9, "#284898");
+  drawText(fmtCompact(state.cash), W - 9, 9, "#187840", "right");
+
+  // Item list (6 items * 11px + 10px = 76px)
+  drawBox(4, 22, W - 8, 76);
+  for (let i = 0; i < SHOP_ITEMS.length; i++) {
+    const it = SHOP_ITEMS[i];
+    const ry = 29 + i * 11;
+    const price = getItemPrice(it.id);
+    if (i === shopCursor) drawText("\u25B6", 8, ry, "#141418");
+    const ownedEquip = it.kind === "equipment" && state.equipment[it.equipKey];
+    const heldCons = it.kind === "consumable" && (state.inventory[it.invKey] || 0) >= 1;
+    const maxedDrink = it.id === "graveShift" && (state.graveShiftBoughtToday || 0) >= 3;
+    const labelCol = (ownedEquip || maxedDrink) ? "#707080" : "#141418";
+    drawText(it.shortName, 16, ry, labelCol);
+
+    if (ownedEquip) drawText("OWNED", W - 9, ry, "#187840", "right");
+    else if (heldCons) drawText("HELD", W - 9, ry, "#986810", "right");
+    else if (maxedDrink) drawText("3/3", W - 9, ry, "#a82028", "right");
+    else drawText(fmtCompact(price), W - 9, ry, state.cash >= price ? "#187840" : "#a82028", "right");
+  }
+
+  // Description footer
+  const sel = SHOP_ITEMS[shopCursor];
+  const selPrice = getItemPrice(sel.id);
+  drawBox(4, 100, W - 8, 40);
+  drawText(sel.shortName, 9, 106, "#284898");
+  if (sel.id === "graveShift") {
+    drawText((state.graveShiftBoughtToday || 0) + "/3 TODAY", W - 9, 106, "#505060", "right");
+  } else {
+    drawText(fmtMoney(selPrice), W - 9, 106, "#187840", "right");
+  }
+  const descLines = wrapText(sel.desc, 27);
+  for (let i = 0; i < Math.min(descLines.length, 2); i++) {
+    drawText(descLines[i], 9, 116 + i * 9, "#141418");
+  }
+  drawText("A:BUY  B:EXIT", W - 9, 130, "#606070", "right");
+
+  // Confirm purchase modal
+  if (shopConfirm) {
+    drawBox(14, 48, W - 28, 46, "#fff8e0");
+    drawText("BUY " + sel.shortName + "?", W / 2, 56, "#141418", "center");
+    drawText(fmtMoney(selPrice), W / 2, 67, "#187840", "center");
+    drawText("A: YES   B: NO", W / 2, 80, "#284898", "center");
+  }
+
+  // Feedback message modal
+  if (shopMsg) {
+    drawBox(12, 50, W - 24, 44);
+    const lines = wrapText(shopMsg, 22);
+    for (let i = 0; i < Math.min(lines.length, 2); i++) {
+      drawText(lines[i], W / 2, 59 + i * 10, "#141418", "center");
+    }
+    drawText("A/B: OK", W - 18, 82, "#505060", "right");
+  }
+}
+
+function useItem(id) {
+  const it = getShopItem(id);
+  if (!it || it.kind !== "consumable") return { ok: false, msg: "Can't use that." };
+  if (!state.inventory || (state.inventory[it.invKey] || 0) <= 0) return { ok: false, msg: "None held." };
+  const ef = state.activeEffects || (state.activeEffects = {});
+  if (id === "onTheHouse") {
+    if (ef.onTheHouseActive) return { ok: false, msg: "ON THE HOUSE already active!" };
+    ef.onTheHouseActive = true;
+    state.inventory[it.invKey] = 0;
+    saveGame();
+    return { ok: true, msg: "Next game is ON THE HOUSE!" };
+  }
+  if (id === "doubleDownCola") {
+    if (ef.doubleDownActive) return { ok: false, msg: "DBL DOWN COLA already active!" };
+    ef.doubleDownActive = true;
+    state.inventory[it.invKey] = 0;
+    saveGame();
+    return { ok: true, msg: "DBL DOWN COLA active! (2x win)" };
+  }
+  if (id === "deadHeat") {
+    if (ef.deadHeatActive) return { ok: false, msg: "DEAD HEAT already active!" };
+    ef.deadHeatActive = true;
+    state.inventory[it.invKey] = 0;
+    saveGame();
+    return { ok: true, msg: "DEAD HEAT active! (1st loss=push)" };
+  }
+  if (id === "coffinKeychain") {
+    if (ef.coffinKeychainMinutes > 0) return { ok: false, msg: "COFFIN KEYCHAIN already active!" };
+    ef.coffinKeychainMinutes = 1440;
+    state.inventory[it.invKey] = 0;
+    saveGame();
+    return { ok: true, msg: "COFFIN KEY active! (24h 2x luck)" };
+  }
+  return { ok: false, msg: "Can't use that." };
+}
+
+function openInventory(returnTo) {
+  invReturn = returnTo || "startMenu";
+  invCursor = 0;
+  invMsg = "";
+  scene = "inventory";
+}
+
+function getInventoryEntries() {
+  const inv = state.inventory || {};
+  return SHOP_ITEMS.filter(it => it.kind === "consumable" && (inv[it.invKey] || 0) > 0);
+}
+
+function updateInventory() {
+  if (invMsg) {
+    if (just.a || just.b) { sfx("cursor"); invMsg = ""; }
+    return;
+  }
+  if (just.b) {
+    sfx("back");
+    if (invReturn === "casinoPrompt" && pendingCasinoOpen) {
+      const fn = pendingCasinoOpen;
+      pendingCasinoOpen = null;
+      fn();
+    } else {
+      scene = invReturn || "startMenu";
+    }
+    return;
+  }
+  const entries = getInventoryEntries();
+  if (entries.length === 0) return;
+  if (invCursor >= entries.length) invCursor = entries.length - 1;
+  if (just.up) { invCursor = (invCursor - 1 + entries.length) % entries.length; sfx("cursor"); }
+  if (just.down) { invCursor = (invCursor + 1) % entries.length; sfx("cursor"); }
+  if (just.a) {
+    const res = useItem(entries[invCursor].id);
+    sfx(res.ok ? "win" : "bump");
+    invMsg = res.msg;
+    invCursor = 0;
+  }
+}
+
+function drawInventory() {
+  ctx.fillStyle = "#141824";
+  ctx.fillRect(0, 0, W, H);
+
+  drawBox(4, 4, W - 8, 16);
+  drawText("ITEMS", 9, 9, "#284898");
+  drawText(invReturn === "casinoPrompt" ? "B:PLAY" : "B:BACK", W - 9, 9, "#505060", "right");
+
+  // Consumables list
+  const entries = getInventoryEntries();
+  drawBox(4, 22, W - 8, 56);
+  if (entries.length === 0) {
+    drawText("NO ITEMS HELD", W / 2, 46, "#707080", "center");
+  } else {
+    if (invCursor >= entries.length) invCursor = entries.length - 1;
+    for (let i = 0; i < entries.length; i++) {
+      const it = entries[i];
+      const ry = 29 + i * 11;
+      if (i === invCursor) drawText("\u25B6", 8, ry, "#141418");
+      drawText(it.shortName, 16, ry, "#141418");
+      drawText("x1", W - 9, ry, "#187840", "right");
+    }
+  }
+
+  // Active effects & equipment
+  drawBox(4, 80, W - 8, 60);
+  drawText("ACTIVE / EQUIP", 9, 86, "#284898");
+  const lines = [];
+  const ef = state.activeEffects || {};
+  if (ef.onTheHouseActive) lines.push("ON THE HOUSE (1G)");
+  if (ef.doubleDownActive) lines.push("DBL DOWN COLA (1D)");
+  if (ef.deadHeatActive) lines.push("DEAD HEAT (1D)");
+  if (ef.coffinKeychainMinutes > 0) {
+    const hrs = Math.max(1, Math.ceil(ef.coffinKeychainMinutes / 60));
+    lines.push("COFFIN KEY 2XL (" + hrs + "H)");
+  }
+  if (state.equipment && state.equipment.blueLightGlasses) lines.push("BLUE GLASSES (E/2)");
+  if (lines.length === 0) {
+    drawText("NONE ACTIVE", 9, 98, "#707080");
+  } else {
+    for (let i = 0; i < Math.min(lines.length, 4); i++) {
+      drawText(lines[i], 9, 96 + i * 9, "#186848");
+    }
+  }
+  drawText(entries.length > 0 ? "A:USE  B:DONE" : "B:DONE", W - 9, 130, "#606070", "right");
+
+  if (invMsg) {
+    drawBox(12, 50, W - 24, 44);
+    const ml = wrapText(invMsg, 22);
+    for (let i = 0; i < Math.min(ml.length, 2); i++) {
+      drawText(ml[i], W / 2, 59 + i * 10, "#141418", "center");
+    }
+    drawText("A/B: OK", W - 18, 82, "#505060", "right");
+  }
 }
 
 // --- GAS STATION WORK SHIFT ---
@@ -3192,18 +3548,36 @@ function openCasinoGame(type, floor) {
   }
   const beginOpen = () => {
     const lim = getBetLimits(floor);
-    const startBet = clamp(lim.min, lim.min, Math.min(lim.max, Math.max(lim.min, Math.floor(state.cash))));
+    const freeOn = !!(state.activeEffects && state.activeEffects.onTheHouseActive);
+    const startBet = freeOn ? lim.max : clamp(lim.min, lim.min, Math.min(lim.max, Math.max(lim.min, Math.floor(state.cash))));
     cg = {
       type, floor, lim,
       phase: "bet", // bet | confirm | play | done
       bet: startBet,
       holdAcc: 0,
       msg: "",
+      bonusMsg: "",
+      exhaustedOpen: false,
+      isFreeBet: false,
       lastNet: 0,
       lastPay: 0,
       data: {}
     };
     scene = "casinoGame";
+  };
+  const afterToken = () => {
+    const usable = getOwnedConsumableIds();
+    if (usable.length > 0) {
+      askChoice("USE ITEM?", [
+        { label: "OPEN ITEMS", cb: () => {
+          pendingCasinoOpen = beginOpen;
+          openInventory("casinoPrompt");
+        }},
+        { label: "PLAY NOW", cb: beginOpen }
+      ], beginOpen);
+      return;
+    }
+    beginOpen();
   };
   if (state.activeEffects && state.activeEffects.freeBetToken > 0 && !state.activeEffects.freeBetUsed) {
     askChoice("BOOKIE $5K?", [
@@ -3220,20 +3594,20 @@ function openCasinoGame(type, floor) {
           sfx("bigWin"); triggerFlash("#ffe870", 0.3);
           addEventLog("Bookie $5K token", "WON +$5,000");
           saveGame();
-          say("Token hit! You pocket $5,000 cash!", beginOpen);
+          say("Token hit! You pocket $5,000 cash!", afterToken);
         } else {
           state.stats.gamesPlayed += 1;
           sfx("lose");
           addEventLog("Bookie $5K token", "LOST ($0 out)");
           saveGame();
-          say("Token busted. At least it wasn't your cash.", beginOpen);
+          say("Token busted. At least it wasn't your cash.", afterToken);
         }
       }},
-      { label: "PLAY NORMAL", cb: beginOpen }
-    ], beginOpen);
+      { label: "PLAY NORMAL", cb: afterToken }
+    ], afterToken);
     return;
   }
-  beginOpen();
+  afterToken();
 }
 
 function betStepFor(val, big) {
@@ -3241,33 +3615,37 @@ function betStepFor(val, big) {
   return Math.max(1, Math.round(p));
 }
 function updateBetPhase(dt) {
+  const freeOn = !!(state.activeEffects && state.activeEffects.onTheHouseActive);
   const maxAllowed = Math.min(cg.lim.max, Math.floor(state.cash));
   const minAllowed = cg.lim.min;
-  if (cg.bet > maxAllowed && maxAllowed >= minAllowed) cg.bet = maxAllowed;
-  if (cg.bet < minAllowed) cg.bet = minAllowed;
-
-  const tryStep = (dir, big) => {
-    const step = dir * betStepFor(cg.bet, big);
-    cg.bet = clamp(cg.bet + step, minAllowed, Math.max(minAllowed, maxAllowed));
-    sfx("cursor");
-  };
-  if (just.left) { tryStep(-1, false); cg.holdAcc = 0; }
-  if (just.right) { tryStep(1, false); cg.holdAcc = 0; }
-  if (held.left || held.right) {
-    cg.holdAcc += dt;
-    if (cg.holdAcc > 0.28) {
-      const rate = cg.holdAcc > 1.0 ? 0.04 : 0.08;
-      if (Math.floor(cg.holdAcc / rate) !== Math.floor((cg.holdAcc - dt) / rate)) {
-        tryStep(held.right ? 1 : -1, cg.holdAcc > 1.0);
+  if (freeOn) {
+    cg.bet = cg.lim.max;
+  } else {
+    if (cg.bet > maxAllowed && maxAllowed >= minAllowed) cg.bet = maxAllowed;
+    if (cg.bet < minAllowed) cg.bet = minAllowed;
+    const tryStep = (dir, big) => {
+      const step = dir * betStepFor(cg.bet, big);
+      cg.bet = clamp(cg.bet + step, minAllowed, Math.max(minAllowed, maxAllowed));
+      sfx("cursor");
+    };
+    if (just.left) { tryStep(-1, false); cg.holdAcc = 0; }
+    if (just.right) { tryStep(1, false); cg.holdAcc = 0; }
+    if (held.left || held.right) {
+      cg.holdAcc += dt;
+      if (cg.holdAcc > 0.28) {
+        const rate = cg.holdAcc > 1.0 ? 0.04 : 0.08;
+        if (Math.floor(cg.holdAcc / rate) !== Math.floor((cg.holdAcc - dt) / rate)) {
+          tryStep(held.right ? 1 : -1, cg.holdAcc > 1.0);
+        }
       }
     }
+    if (just.up) { cg.bet = Math.max(minAllowed, maxAllowed); sfx("cursor"); }
+    if (just.down) { cg.bet = minAllowed; sfx("cursor"); }
   }
-  if (just.up) { cg.bet = Math.max(minAllowed, maxAllowed); sfx("cursor"); }
-  if (just.down) { cg.bet = minAllowed; sfx("cursor"); }
   if (just.b) { sfx("back"); cg = null; scene = "overworld"; return; }
   if (just.a) {
-    if (state.cash < minAllowed) { sfx("bump"); cg.msg = "NEED " + fmtMoney(minAllowed); return; }
-    if (cg.bet > state.cash) { sfx("bump"); cg.msg = "INSUFFICIENT CASH"; return; }
+    if (!freeOn && state.cash < minAllowed) { sfx("bump"); cg.msg = "NEED " + fmtMoney(minAllowed); return; }
+    if (!freeOn && cg.bet > state.cash) { sfx("bump"); cg.msg = "INSUFFICIENT CASH"; return; }
     sfx("select");
     cg.phase = "confirm";
     cg.msg = "";
@@ -3279,41 +3657,109 @@ function drawCasinoHeader() {
   ctx.fillStyle = f.carpetB; ctx.fillRect(0, 0, W, H);
   // Subtle battle-style diagonal floor pattern
   ctx.fillStyle = f.carpetA;
-  for (let y = 16; y < H; y += 16) ctx.fillRect(0, y, W, 8);
-  // Header strip
-  ctx.fillStyle = "#14141c"; ctx.fillRect(0, 0, W, 15);
-  ctx.fillStyle = f.trim; ctx.fillRect(0, 14, W, 1);
-  drawText(GAME_META[cg.type].label, 4, 4, f.accent);
-  const tag = cg.floor === 4 ? " +" + Math.round(getPenthouseBonus()*100) + "%" : "";
-  drawText(fmtCompact(displayCash) + tag, W - 4, 4, "#80f0a0", "right");
+  for (let y = 18; y < H; y += 16) ctx.fillRect(0, y, W, 8);
+  // Header strip with integrated Energy Bar + active item icons
+  ctx.fillStyle = "#14141c"; ctx.fillRect(0, 0, W, 17);
+  ctx.fillStyle = f.trim; ctx.fillRect(0, 16, W, 1);
+
+  // Row 1: Game label (left), active item icons (center), cash (right)
+  drawText(GAME_META[cg.type].label.slice(0, 9), 3, 2, f.accent);
+  const tag = cg.floor === 4 ? "+" + Math.round(getPenthouseBonus()*100) + "%" : "";
+  drawText(fmtCompact(displayCash) + tag, W - 3, 2, "#80f0a0", "right");
+
+  // Compact active item badges between title and cash
+  const icons = [];
+  const ef = state.activeEffects || {};
+  if (ef.onTheHouseActive || cg.isFreeBet) icons.push({ t: "OH", c: "#ffe868" });
+  if (ef.doubleDownActive) icons.push({ t: "2X", c: "#58e8f8" });
+  if (ef.deadHeatActive) icons.push({ t: "DH", c: "#ff88a0" });
+  if (ef.coffinKeychainMinutes > 0) icons.push({ t: "K", c: "#f0c848" });
+  if (state.equipment && state.equipment.blueLightGlasses) icons.push({ t: "G", c: "#78b8ff" });
+  let ix = 52;
+  for (let i = 0; i < icons.length; i++) {
+    const ic = icons[i];
+    const iw = ic.t.length * 5 + 2;
+    if (ix + iw > 106) break;
+    ctx.fillStyle = "#262634";
+    ctx.fillRect(ix, 1, iw, 7);
+    drawText(ic.t, ix + 1, 2, ic.c);
+    ix += iw + 2;
+  }
+
+  // Row 2: Animated Energy Bar + current/max numbers (flashes gently at <=25 if reduceFlash is off)
+  const maxE = getMaxEnergy();
+  const frac = clamp(displayEnergy / maxE, 0, 1);
+  const isLow = state.energy <= 25;
+  const pulseOn = isLow && !state.settings.reduceFlash && (Math.floor(globalTime * 4) % 2 === 0);
+  const eCol = isLow ? (pulseOn ? "#ff7070" : "#d83030") : frac <= 0.5 ? "#f0c030" : "#48d870";
+  drawText("E", 3, 9, isLow ? "#ff8080" : "#f8f8f0");
+  drawBar(9, 10, 106, 4, frac, eCol, "#2c2c38");
+  drawText(Math.ceil(state.energy) + "/" + maxE, W - 3, 9, isLow ? "#ff9090" : "#d8e0f0", "right");
 }
 
 function drawBetFooter(extraHint) {
   drawBox(2, H - 38, W - 4, 36);
-  const tooLow = state.cash < cg.lim.min;
+  const freeOn = !!(state.activeEffects && state.activeEffects.onTheHouseActive);
+  const tooLow = !freeOn && state.cash < cg.lim.min;
+  const eCost = (state.activeEffects && state.activeEffects.compGamesLeft > 0) ? 0 : getEnergyCost(GAME_META[cg.type].energy);
   if (cg.phase === "bet") {
-    drawText("BET: " + fmtMoney(cg.bet), 8, H - 32, tooLow ? "#a82028" : "#141418");
-    drawText("-" + GAME_META[cg.type].energy + "E", W - 8, H - 32, "#285098", "right");
+    drawText(freeOn ? "FREE BET: " + fmtCompact(cg.bet) : "BET: " + fmtMoney(cg.bet), 8, H - 32, freeOn ? "#187840" : (tooLow ? "#a82028" : "#141418"));
+    drawText("-" + eCost + "E", W - 8, H - 32, "#285098", "right");
     drawText("MIN " + fmtCompact(cg.lim.min) + " MAX " + fmtCompact(cg.lim.max), 8, H - 22, "#606070");
-    drawText(extraHint || (tooLow ? "NEED " + fmtCompact(cg.lim.min) + " (B:EXIT)" : "LR:BET UD:MIN/MAX A:OK"), 8, H - 12, tooLow ? "#a82028" : "#187840");
+    drawText(extraHint || (freeOn ? "ON THE HOUSE! A:PLAY" : (tooLow ? "NEED " + fmtCompact(cg.lim.min) + " (B:EXIT)" : "LR:BET UD:MIN/MAX A:OK")), 8, H - 12, freeOn ? "#187840" : (tooLow ? "#a82028" : "#187840"));
   } else if (cg.phase === "confirm") {
-    drawText("WAGER " + fmtMoney(cg.bet) + "?", 8, H - 30, "#982838");
+    drawText(freeOn ? "USE ON THE HOUSE?" : ("WAGER " + fmtMoney(cg.bet) + "?"), 8, H - 30, "#982838");
     drawText("\u25B6 A: CONFIRM & PLAY", 8, H - 19, "#141418");
     drawText("  B: CANCEL", 8, H - 10, "#606070");
   } else if (cg.phase === "done") {
     const col = cg.lastNet > 0 ? "#187840" : cg.lastNet < 0 ? "#a82028" : "#285098";
     drawText(cg.msg, 8, H - 31, col);
-    const delta = cg.lastNet > 0 ? "+" + fmtMoney(cg.lastNet) : cg.lastNet < 0 ? fmtMoney(cg.lastNet) : "PUSH $0";
-    drawText("NET: " + delta, 8, H - 21, col);
+    if (cg.bonusMsg) {
+      drawText(cg.bonusMsg, 8, H - 21, "#986810");
+    } else {
+      const delta = cg.lastNet > 0 ? "+" + fmtMoney(cg.lastNet) : cg.lastNet < 0 ? fmtMoney(cg.lastNet) : "PUSH $0";
+      drawText("NET: " + delta, 8, H - 21, col);
+    }
     drawText("A: PLAY AGAIN  B: EXIT", 8, H - 11, "#505060");
   }
 }
 
 function finishGame(payout, msg) {
-  const realPay = recordGameResult(cg.bet, payout, true);
+  let finalPay = Math.round(payout);
+  const notes = [];
+  let bonusLine = "";
+
+  // ON THE HOUSE covered the stake
+  if (cg.isFreeBet) {
+    notes.push("ON THE HOUSE covered your stake!");
+  }
+
+  // DEAD HEAT: first loss becomes a push (refund stake in full; doesn't trigger on free bet)
+  if (finalPay < cg.bet && !cg.isFreeBet && state.activeEffects && state.activeEffects.deadHeatActive) {
+    state.activeEffects.deadHeatActive = false;
+    finalPay = cg.bet;
+    msg = "DEAD HEAT! PUSH";
+    notes.push("DEAD HEAT turned that loss into a push!");
+    bonusLine = "REFUNDED " + fmtMoney(cg.bet);
+  }
+
+  // DOUBLE DOWN COLA: first win pays double normal payout
+  if (finalPay > cg.bet && state.activeEffects && state.activeEffects.doubleDownActive) {
+    state.activeEffects.doubleDownActive = false;
+    const extra = finalPay;
+    finalPay = finalPay * 2;
+    notes.push("DOUBLE DOWN COLA doubled your payout!");
+    bonusLine = "COLA +" + fmtMoney(extra) + " BONUS!";
+  }
+
+  // Compute Penthouse bonus & record cash/stats (free bet doesn't count stake as loss)
+  const realPay = recordGameResult(cg.isFreeBet ? 0 : cg.bet, finalPay, true);
   cg.lastPay = realPay;
-  cg.lastNet = realPay - cg.bet;
-  cg.msg = msg;
+  cg.lastNet = cg.isFreeBet ? realPay : (realPay - cg.bet);
+  cg.msg = notes.length > 0 ? (msg.slice(0, 26)) : msg;
+  cg.bonusMsg = bonusLine;
+  cg.fxQueue = notes;
+  cg.isFreeBet = false;
   cg.phase = "done";
   if (state.activeEffects && state.activeEffects.compGamesLeft > 0) {
     state.activeEffects.compGamesLeft -= 1;
@@ -3325,14 +3771,29 @@ function finishGame(payout, msg) {
 }
 
 function deductBet() {
+  if (state.activeEffects && state.activeEffects.onTheHouseActive) {
+    state.activeEffects.onTheHouseActive = false;
+    cg.bet = cg.lim.max;
+    cg.isFreeBet = true;
+    cg.phase = "play";
+    return;
+  }
+  cg.isFreeBet = false;
   state.cash -= cg.bet;
   cg.phase = "play";
 }
 
 function startCasinoGameRound() {
   const hasComp = state.activeEffects && state.activeEffects.compGamesLeft > 0;
-  if (!hasComp && !hasEnergy(GAME_META[cg.type].energy)) { cg = null; blockExhausted(); return; }
-  if (state.cash < cg.bet) { sfx("bump"); cg.phase = "bet"; return; }
+  if (!hasComp && !hasEnergy(GAME_META[cg.type].energy)) {
+    sfx("bump");
+    cg.exhaustedOpen = true;
+    return;
+  }
+  const freeOn = !!(state.activeEffects && state.activeEffects.onTheHouseActive);
+  if (!freeOn && state.cash < cg.bet) { sfx("bump"); cg.phase = "bet"; return; }
+  cg.bonusMsg = "";
+  cg.fxQueue = [];
   deductBet();
   const t = cg.type;
   if (t === "blackjack") bjStart();
@@ -3346,6 +3807,14 @@ function startCasinoGameRound() {
 
 function updateCasinoGame(dt) {
   if (!cg) { scene = "overworld"; return; }
+  if (cg.exhaustedOpen) {
+    if (just.a || just.b) { sfx("back"); cg.exhaustedOpen = false; }
+    return;
+  }
+  if (cg.fxQueue && cg.fxQueue.length > 0 && cg.phase === "done") {
+    if (just.a || just.b) { sfx("cursor"); cg.fxQueue.shift(); }
+    return;
+  }
   if (cg.phase === "bet") {
     // Allow game-specific pre-bet toggles (risk, mines count, craps bet type)
     if (cg.type === "plinko" && just.start) { cg.data.risk = ((cg.data.risk || 0) + 1) % 3; sfx("cursor"); }
@@ -3363,8 +3832,12 @@ function updateCasinoGame(dt) {
     if (just.b) { sfx("back"); cg = null; scene = "overworld"; }
     else if (just.a) {
       const hasComp = state.activeEffects && state.activeEffects.compGamesLeft > 0;
-      if (!hasComp && !hasEnergy(GAME_META[cg.type].energy)) { cg = null; blockExhausted(); return; }
-      cg.phase = "bet"; cg.msg = "";
+      if (!hasComp && !hasEnergy(GAME_META[cg.type].energy)) {
+        sfx("bump");
+        cg.exhaustedOpen = true;
+        return;
+      }
+      cg.phase = "bet"; cg.msg = ""; cg.bonusMsg = ""; cg.isFreeBet = false;
       if (cg.type === "blackjack" && cg.data && cg.data.baseBet) cg.bet = cg.data.baseBet;
       cg.bet = clamp(cg.bet, cg.lim.min, Math.max(cg.lim.min, Math.min(cg.lim.max, Math.floor(state.cash))));
       sfx("cursor");
@@ -3393,6 +3866,22 @@ function drawCasinoGame() {
   else if (t === "craps") crapsDraw();
   else if (t === "poker") pokerDraw();
   else if (t === "rocket") rocketDraw();
+  if (cg.fxQueue && cg.fxQueue.length > 0 && cg.phase === "done") {
+    drawBox(10, 50, W - 20, 44);
+    const lines = wrapText(cg.fxQueue[0], 23);
+    for (let i = 0; i < Math.min(lines.length, 2); i++) {
+      drawText(lines[i], W / 2, 59 + i * 10, "#141418", "center");
+    }
+    drawText("A/B: OK", W - 16, 82, "#505060", "right");
+  }
+  if (cg.exhaustedOpen) {
+    drawBox(10, 48, W - 20, 48, "#fff4f4", "#a82028", "#e8a0a0");
+    const lines = wrapText("You're too exhausted. Go home and sleep.", 23);
+    for (let i = 0; i < Math.min(lines.length, 2); i++) {
+      drawText(lines[i], W / 2, 57 + i * 10, "#a82028", "center");
+    }
+    drawText("A/B: OK", W - 16, 84, "#505060", "right");
+  }
 }
 
 // ---------- 8.1 BLACKJACK ----------
@@ -5165,10 +5654,13 @@ function tick(ts) {
     if (held[d]) holdTime[d] += dt;
   }
 
-  // Animated cash display eases smoothly toward actual cash
+  // Animated cash & energy displays ease smoothly toward actual values
   const diff = state.cash - displayCash;
   if (Math.abs(diff) < 1) displayCash = state.cash;
   else displayCash += diff * Math.min(1, dt * 10);
+  const ed = state.energy - displayEnergy;
+  if (Math.abs(ed) < 0.2) displayEnergy = state.energy;
+  else displayEnergy += ed * Math.min(1, dt * 8);
 
   // Effects decay
   if (flashTimer > 0) flashTimer = Math.max(0, flashTimer - dt);
@@ -5192,6 +5684,15 @@ function tick(ts) {
     const clockRuns = (scene === "overworld" && !dlgActive() && !choiceActive()) || (scene === "casinoGame" && cg && cg.phase === "play");
     if (clockRuns) {
       state.minute += dt;
+      // Coffin Keychain counts real-clock game minutes across sleep (24h = 1440m)
+      if (state.activeEffects && state.activeEffects.coffinKeychainMinutes > 0) {
+        state.activeEffects.coffinKeychainMinutes = Math.max(0, state.activeEffects.coffinKeychainMinutes - dt);
+        if (state.activeEffects.coffinKeychainMinutes === 0) {
+          if (!pendingPhone) pendingPhone = [{ s: "INFO", t: "COFFIN KEYCHAIN wore off." }];
+          else if (Array.isArray(pendingPhone)) pendingPhone.push({ s: "INFO", t: "COFFIN KEYCHAIN wore off." });
+          saveGame();
+        }
+      }
       // Queue timed collector warnings (never interrupt a casino game!)
       if (state.day === 27 && state.minute >= 20 * 60 && !state.collectorVisits[27] && pendingCollector !== 27) {
         pendingCollector = 27;
@@ -5212,6 +5713,8 @@ function tick(ts) {
     if (scene === "title") updateTitle();
     else if (scene === "overworld" || scene === "cutscene") updateOverworld(dt);
     else if (scene === "startMenu") updateStartMenu();
+    else if (scene === "inventory") updateInventory();
+    else if (scene === "shop") updateShop();
     else if (scene === "helpMenu") updateHelpMenu();
     else if (scene === "patchNotes") updatePatchNotes(dt);
     else if (scene === "eventLog") updateEventLog();
@@ -5240,6 +5743,8 @@ function tick(ts) {
     drawOverworldHUD();
     drawDialogue();
   } else if (scene === "startMenu") drawStartMenu();
+  else if (scene === "inventory") drawInventory();
+  else if (scene === "shop") drawShop();
   else if (scene === "helpMenu") drawHelpMenu();
   else if (scene === "patchNotes") drawPatchNotes();
   else if (scene === "eventLog") drawEventLog();
