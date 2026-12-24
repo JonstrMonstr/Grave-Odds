@@ -318,18 +318,135 @@ const SKILLS = [
 ];
 
 const FAMILY_REQUESTS = [
-  { name: "GROCERIES",    cost: 40 },
-  { name: "TOBY'S SHOES", cost: 80 },
-  { name: "MEDICINE",     cost: 120 },
-  { name: "SCHOOL TRIP",  cost: 300 },
-  { name: "POWER BILL",   cost: 500 },
-  { name: "CAR BRAKES",   cost: 800 },
-  { name: "DENTAL BILL",  cost: 1500 },
-  { name: "RENT HELP",    cost: 2500 },
-  { name: "WINTER COATS", cost: 4000 },
-  { name: "ROOF REPAIR",  cost: 7500 },
-  { name: "TUTORING",     cost: 12000 },
-  { name: "CLINIC BILL",  cost: 20000 }
+  // --- FOOD (6) ---
+  { id: "groceries", cat: "FOOD", name: "GROCERIES", baseCost: 45, askers: ["elena"],
+    lines: { elena: "Pantry's down to dry pasta. Could you spare {COST} for groceries?" } },
+  { id: "school_lunch", cat: "FOOD", name: "LUNCH MONEY", baseCost: 25, askers: ["toby", "elena"],
+    lines: {
+      toby: "Mom says my lunch card hit zero. Can I have {COST} for school lunch?",
+      elena: "Toby's school lunch account is empty again. It needs {COST}."
+    } },
+  { id: "birthday_cake", cat: "FOOD", name: "BIRTHDAY CAKE", baseCost: 55, askers: ["toby", "elena"],
+    lines: {
+      toby: "My best friend's party is tomorrow... could we get a cake for {COST}?",
+      elena: "I promised a small cake for the weekend. Could we budget {COST}?"
+    } },
+  { id: "coffee", cat: "FOOD", name: "COFFEE", baseCost: 20, askers: ["elena"],
+    lines: { elena: "We ran out of coffee and I'm running on fumes. {COST} for a tin?" } },
+  { id: "family_dinner", cat: "FOOD", name: "DINNER ITEMS", baseCost: 60, askers: ["elena"],
+    lines: { elena: "I want to cook a real meal tonight for us. Need {COST} for ingredients." } },
+  { id: "pet_food", cat: "FOOD", name: "PET FOOD", baseCost: 35, askers: ["toby", "elena"],
+    lines: {
+      toby: "The food bag's totally flat! Can we buy more pet food for {COST}?",
+      elena: "We're out of pet food by tonight. It's {COST} at the market."
+    } },
+
+  // --- HEALTH (5) ---
+  { id: "medicine", cat: "HEALTH", name: "MEDICINE", baseCost: 120, askers: ["elena"],
+    lines: { elena: "The pharmacy refill's ready. It's {COST} and we can't skip it." } },
+  { id: "dentist", cat: "HEALTH", name: "DENTIST VISIT", baseCost: 280, askers: ["elena", "toby"],
+    lines: {
+      elena: "That toothache isn't going away. The dentist wants {COST}.",
+      toby: "My back tooth hurts when I chew... Mom says it's {COST} to check."
+    } },
+  { id: "glasses_repair", cat: "HEALTH", name: "GLASSES FIX", baseCost: 95, askers: ["elena", "toby"],
+    lines: {
+      elena: "A hinge snapped on the glasses. Shop quoted {COST} to fix them.",
+      toby: "My glasses bent at recess and keep sliding off. Fix is {COST}."
+    } },
+  { id: "vitamins", cat: "HEALTH", name: "VITAMINS", baseCost: 40, askers: ["elena"],
+    lines: { elena: "Everyone's coughing lately. Could we grab vitamins for {COST}?" } },
+  { id: "doctor_copay", cat: "HEALTH", name: "DOCTOR COPAY", baseCost: 160, askers: ["elena"],
+    lines: { elena: "The clinic checkup copay is due today. Do we have {COST}?" } },
+
+  // --- SCHOOL / KIDS (7) ---
+  { id: "school_trip", cat: "SCHOOL", name: "SCHOOL TRIP", baseCost: 180, askers: ["toby"],
+    lines: { toby: "My whole class is going to the museum! Permission slip costs {COST}." } },
+  { id: "art_supplies", cat: "SCHOOL", name: "ART SUPPLIES", baseCost: 45, askers: ["toby"],
+    lines: { toby: "We need markers and poster board for my project. It's {COST}." } },
+  { id: "sports_fee", cat: "SCHOOL", name: "SPORTS FEE", baseCost: 140, askers: ["toby"],
+    lines: { toby: "Coach says team jersey dues are {COST} before Friday." } },
+  { id: "book_fair", cat: "SCHOOL", name: "BOOK FAIR", baseCost: 35, askers: ["toby"],
+    lines: { toby: "The school book fair is open! Could I bring {COST}?" } },
+  { id: "new_backpack", cat: "SCHOOL", name: "NEW BACKPACK", baseCost: 85, askers: ["toby"],
+    lines: { toby: "My backpack zipper busted wide open. A new one's {COST}." } },
+  { id: "tobys_shoes", cat: "SCHOOL", name: "TOBY'S SHOES", baseCost: 90, askers: ["elena", "toby"],
+    lines: {
+      elena: "Toby's toes are right at the edge of his sneakers. Need {COST}.",
+      toby: "My sneakers have a hole on the side... new ones are {COST}."
+    } },
+  { id: "homework", cat: "SCHOOL", name: "HOMEWORK HELP", baseCost: 0, energyCost: 10, happyGain: 8, askers: ["toby"],
+    lines: { toby: "I'm stuck on these fractions. Could you sit with me for a bit?" },
+    acceptMsg: "You helped Toby finish his homework. Happiness +8!" },
+
+  // --- HOME (7) ---
+  { id: "light_bulbs", cat: "HOME", name: "LIGHT BULBS", baseCost: 25, askers: ["elena"],
+    lines: { elena: "Hallway and kitchen bulbs both blew out. {COST} for a pack?" } },
+  { id: "cleaning_supplies", cat: "HOME", name: "CLEANING GEAR", baseCost: 40, askers: ["elena"],
+    lines: { elena: "Soap, sponges, dish detergent — we're out of all of it. {COST}." } },
+  { id: "leaky_faucet", cat: "HOME", name: "LEAKY FAUCET", baseCost: 180, energyCost: 15, diy: true, askers: ["elena"],
+    lines: { elena: "Kitchen faucet's dripping all night. {COST} for a plumber, or fix it?" },
+    diyMsg: "You tightened the washer yourself (-15E). Happiness +8!" },
+  { id: "winter_blankets", cat: "HOME", name: "WARM BLANKETS", baseCost: 110, askers: ["elena"],
+    lines: { elena: "Draft's awful at night. Could we get extra blankets for {COST}?" } },
+  { id: "broken_chair", cat: "HOME", name: "BROKEN CHAIR", baseCost: 130, energyCost: 12, diy: true, askers: ["elena"],
+    lines: { elena: "One dining chair leg cracked loose. {COST} to replace, or brace it?" },
+    diyMsg: "You braced the chair leg solidly (-12E). Happiness +8!" },
+  { id: "room_paint", cat: "HOME", name: "ROOM PAINT", baseCost: 95, askers: ["elena"],
+    lines: { elena: "The hallway wall's peeling bad. A bucket of paint is {COST}." } },
+  { id: "fix_sink", cat: "HOME", name: "FIX THE SINK", baseCost: 220, energyCost: 15, diy: true, askers: ["elena"],
+    lines: { elena: "The sink drain's clogged solid. {COST} for a plumber, or DIY?" },
+    diyMsg: "You cleared the sink trap yourself (-15E). Happiness +8!" },
+
+  // --- TRANSPORT (4) ---
+  { id: "bus_pass", cat: "TRANSPORT", name: "BUS PASS", baseCost: 65, askers: ["elena", "toby"],
+    lines: {
+      elena: "Monthly bus pass expires tonight. Could we cover {COST}?",
+      toby: "I need {COST} to renew my bus pass for getting to school."
+    } },
+  { id: "gas_money", cat: "TRANSPORT", name: "GAS MONEY", baseCost: 75, askers: ["elena"],
+    lines: { elena: "Tank's sitting right on E. Can I take {COST} for gas?" } },
+  { id: "bike_repair", cat: "TRANSPORT", name: "BIKE REPAIR", baseCost: 85, energyCost: 10, diy: true, askers: ["toby"],
+    lines: { toby: "My bike chain snapped and tire's flat. {COST} at the shop, or fix it?" },
+    diyMsg: "You patched and oiled Toby's bike (-10E). Happiness +8!" },
+  { id: "car_inspection", cat: "TRANSPORT", name: "CAR INSPECT", baseCost: 150, askers: ["elena"],
+    lines: { elena: "The registration sticker's due. Inspection runs {COST}." } },
+
+  // --- SMALL JOYS (6) ---
+  { id: "movie_night", cat: "JOYS", name: "MOVIE NIGHT", baseCost: 40, askers: ["toby", "elena"],
+    lines: {
+      toby: "Can we rent a movie and get popcorn tonight? Only {COST}!",
+      elena: "We could use one quiet movie night together. Snacks are {COST}."
+    } },
+  { id: "ice_cream", cat: "JOYS", name: "ICE CREAM RUN", baseCost: 25, askers: ["toby"],
+    lines: { toby: "The corner scoop shop is open! Could we go for {COST}?" } },
+  { id: "window_plant", cat: "JOYS", name: "WINDOW PLANT", baseCost: 30, askers: ["elena"],
+    lines: { elena: "Saw a little fern for the windowsill. Just {COST} to brighten up?" } },
+  { id: "board_game", cat: "JOYS", name: "BOARD GAME", baseCost: 55, askers: ["toby"],
+    lines: { toby: "There's a cool board game at the store for {COST}. Please?" } },
+  { id: "flowers", cat: "JOYS", name: "FLOWERS", baseCost: 35, askers: ["elena"],
+    lines: { elena: "Cheap daisies by the market... {COST}. It'd make home feel lighter." } },
+  { id: "streaming", cat: "JOYS", name: "STREAMING", baseCost: 20, askers: ["elena", "toby"],
+    lines: {
+      elena: "The streaming plan renews today. {COST} to keep it for the month?",
+      toby: "Our shows turn off if we skip the {COST} streaming bill!"
+    } },
+
+  // --- EMERGENCIES (4, rare, bigger cost) ---
+  { id: "water_heater", cat: "EMERGENCY", name: "WATER HEATER", baseCost: 950, rare: true, askers: ["elena"],
+    lines: { elena: "No hot water — the heater's dead. Repair man wants {COST}." } },
+  { id: "roof_leak", cat: "EMERGENCY", name: "ROOF LEAK", baseCost: 1200, rare: true, askers: ["elena"],
+    lines: { elena: "Ceiling's dripping into a bucket. Emergency patch is {COST}." } },
+  { id: "phone_screen", cat: "EMERGENCY", name: "BROKEN PHONE", baseCost: 260, rare: true, askers: ["elena", "toby"],
+    lines: {
+      elena: "Dropped the phone face-down on concrete. Screen fix is {COST}.",
+      toby: "I dropped the house phone and the screen shattered... it's {COST}."
+    } },
+  { id: "vet_bill", cat: "EMERGENCY", name: "VET BILL", baseCost: 650, rare: true, askers: ["toby", "elena"],
+    lines: {
+      toby: "He won't eat and keeps whining! The vet says it's {COST}.",
+      elena: "We had to rush to the vet clinic. The bill came to {COST}."
+    } }
 ];
 
 function createDefaultState() {
@@ -344,6 +461,9 @@ function createDefaultState() {
     happiness: 70,
     familyLeft: false,
     familyRequest: null,
+    familyReqHistory: {},
+    familyReqLastCat: null,
+    familyReqLastAsker: null,
     shiftsToday: 0,
     lastWorkedDay: -99,
     shiftsPayHalved: false,
@@ -413,6 +533,7 @@ let activeCollectorDay = null; // currently playing collector visit cutscene (fo
 let activeCollectorFinish = null;
 let eventActor = null; // animated doorstep/town/casino approaching NPC with optional "!" bubble
 let activeApproach = null; // { alertTimer, walking, speed, onArrive }
+let activeNpcApproach = null; // { npc, path, pathIdx, alertTimer, speed, stepAcc, onArrive }
 let pendingCasinoEventFlag = false;
 const SEEN_KEY = "grave_odds_seen_v1";
 function getSeenCutscenes() {
@@ -573,6 +694,9 @@ function loadGame() {
     state.collectorVisits = Object.assign(def.collectorVisits, d.collectorVisits || {});
     state.eventHistory = Array.isArray(d.eventHistory) ? d.eventHistory : [];
     state.eventRecent = Object.assign({}, d.eventRecent || {});
+    state.familyReqHistory = (d.familyReqHistory && typeof d.familyReqHistory === "object") ? d.familyReqHistory : {};
+    state.familyReqLastCat = typeof d.familyReqLastCat === "string" ? d.familyReqLastCat : null;
+    state.familyReqLastAsker = typeof d.familyReqLastAsker === "string" ? d.familyReqLastAsker : null;
     state.queuedEvent = (d.queuedEvent && typeof d.queuedEvent === "object") ? d.queuedEvent : null;
     state.queuedCollector = (d.queuedCollector && typeof d.queuedCollector === "object") ? d.queuedCollector : null;
     state.exitedHomeToday = !!d.exitedHomeToday;
@@ -597,6 +721,7 @@ function loadGame() {
     activeCollectorFinish = null;
     eventActor = null;
     activeApproach = null;
+    clearNpcApproach();
     pendingCasinoEventFlag = false;
     displayCash = state.cash;
     displayEnergy = state.energy;
@@ -1979,22 +2104,48 @@ function facingTile() {
 const moveAnim = { active: false, t: 0, dur: 0.125, fx: 0, fy: 0, tx: 0, ty: 0, leg: 0 };
 
 function updateNpcWander(dt) {
+  if (activeNpcApproach) return;
   for (const n of NPCS) {
     if (!n.wander || n.map !== state.player.map || !npcVisible(n)) continue;
     n.timer -= dt;
     if (n.timer <= 0) {
       n.timer = 1.8 + Math.random() * 2.4;
+      const [bx0, by0, bx1, by1] = n.homeBounds;
+      const canStep = (nx, ny) => (
+        getTileAt(n.map, nx, ny) !== "D" &&
+        !isBlocked(n.map, nx, ny, false) &&
+        !(nx === state.player.x && ny === state.player.y) &&
+        !(moveAnim.active && nx === moveAnim.tx && ny === moveAnim.ty)
+      );
+      // Gently drift back toward homeBounds if NPC walked over to the door
+      if (n.x < bx0 || n.x > bx1 || n.y < by0 || n.y > by1) {
+        const cx = Math.round((bx0 + bx1) / 2);
+        const cy = Math.round((by0 + by1) / 2);
+        const dx = cx - n.x, dy = cy - n.y;
+        const stepX = dx === 0 ? 0 : Math.sign(dx);
+        const stepY = dy === 0 ? 0 : Math.sign(dy);
+        const opts = Math.abs(dy) >= Math.abs(dx)
+          ? [[0, stepY], [stepX, 0]]
+          : [[stepX, 0], [0, stepY]];
+        for (const [ox, oy] of opts) {
+          if (ox === 0 && oy === 0) continue;
+          const nx = n.x + ox, ny = n.y + oy;
+          if (canStep(nx, ny)) {
+            n.dir = ox > 0 ? "right" : ox < 0 ? "left" : oy > 0 ? "down" : "up";
+            n.x = nx; n.y = ny;
+            break;
+          }
+        }
+        continue;
+      }
       const dirs = ["up","down","left","right"];
       const d = dirs[Math.floor(Math.random() * 4)];
       n.dir = d;
       if (Math.random() < 0.65) {
         let nx = n.x + (d === "right" ? 1 : d === "left" ? -1 : 0);
         let ny = n.y + (d === "down" ? 1 : d === "up" ? -1 : 0);
-        const [bx0, by0, bx1, by1] = n.homeBounds;
-        if (nx >= bx0 && nx <= bx1 && ny >= by0 && ny <= by1) {
-          if (!isBlocked(n.map, nx, ny, false) && !(nx === state.player.x && ny === state.player.y) && !(moveAnim.active && nx === moveAnim.tx && ny === moveAnim.ty)) {
-            n.x = nx; n.y = ny;
-          }
+        if (nx >= bx0 && nx <= bx1 && ny >= by0 && ny <= by1 && canStep(nx, ny)) {
+          n.x = nx; n.y = ny;
         }
       }
     }
@@ -2130,14 +2281,24 @@ function warpTo(mapId, x, y, dir) {
     state.player.x = x; state.player.y = y;
     if (dir) state.player.dir = dir;
     moveAnim.active = false;
-    // Trigger doorstep collector / event on first house exit of the day
+    let walkedOutRefuse = false;
+    // Leaving home: handle unhandled family request as refused, then doorstep outside events
     if (fromMap === "home" && mapId === "town") {
+      if (state.familyRequest && !state.familyRequest.handled && !state.familyLeft) {
+        state.familyRequest.handled = true;
+        state.happiness = Math.max(0, state.happiness - 12);
+        walkedOutRefuse = true;
+        sfx("back");
+      }
       if (!state.exitedHomeToday) {
         state.exitedHomeToday = true;
         if (state.queuedCollector && state.queuedCollector.trigger === "doorstep" && !state.collectorVisits[state.queuedCollector.day]) {
           startDoorstepCutscene("collector", state.queuedCollector.day);
         } else if (state.queuedEvent && state.queuedEvent.trigger === "doorstep") {
-          startDoorstepCutscene("event", state.queuedEvent.id);
+          const qev = getEventById(state.queuedEvent.id);
+          if (!isHouseholdDoorEvent(qev)) {
+            startDoorstepCutscene("event", state.queuedEvent.id);
+          }
         }
       }
     } else if (fromMap === "town" && mapId.startsWith("casino")) {
@@ -2146,6 +2307,11 @@ function warpTo(mapId, x, y, dir) {
       }
     }
     saveGame();
+    if (walkedOutRefuse) {
+      checkFamilyLeft(() => {
+        if (scene === "overworld") say("You walked out on " + (state.familyRequest ? state.familyRequest.name : "the request") + ". Happiness -12.");
+      });
+    }
   }, 4.5);
 }
 
@@ -2284,43 +2450,128 @@ function triggerPassOut() {
 
 function generateDailyRequest() {
   if (state.familyLeft || state.day < 2) { state.familyRequest = null; return; }
-  const idx = Math.min(FAMILY_REQUESTS.length - 1, Math.floor((state.day - 2) * 0.45));
-  const pool = FAMILY_REQUESTS.slice(Math.max(0, idx - 1), idx + 2);
-  const pick = pool[Math.floor(Math.random() * pool.length)];
-  const mult = skillLvl("budget") ? 0.75 : 1;
-  const scale = 1 + Math.max(0, state.day - 15) * 0.05;
-  const cost = Math.max(10, Math.round((pick.cost * scale * mult) / 5) * 5);
-  state.familyRequest = { name: pick.name, cost, handled: false, accepted: false };
+  if (!state.familyReqHistory || typeof state.familyReqHistory !== "object") state.familyReqHistory = {};
+  const lastCat = state.familyReqLastCat || null;
+  const lastAsker = state.familyReqLastAsker || null;
+
+  // Enforce 10-day no-repeat & no back-to-back category
+  let eligible = FAMILY_REQUESTS.filter(r => {
+    const lastDay = state.familyReqHistory[r.id];
+    if (lastDay !== undefined && state.day - lastDay < 10) return false;
+    if (lastCat && r.cat === lastCat) return false;
+    return true;
+  });
+  // Emergencies are rare and only appear from Day 4 onward
+  const nonEmerg = eligible.filter(r => !r.rare);
+  const emerg = state.day >= 4 ? eligible.filter(r => r.rare) : [];
+  let pool = (emerg.length > 0 && Math.random() < 0.14) ? emerg : (nonEmerg.length > 0 ? nonEmerg : emerg);
+  if (pool.length === 0) {
+    // Safety fallback if pool ever empties (keeps category non-repeat if possible)
+    const fallback = FAMILY_REQUESTS.filter(r => !lastCat || r.cat !== lastCat);
+    pool = fallback.length > 0 ? fallback : FAMILY_REQUESTS;
+  }
+
+  // Rotate who asks (elena <-> toby — whoever lives in the house)
+  const otherAskerPool = lastAsker ? pool.filter(r => r.askers.some(a => a !== lastAsker)) : [];
+  const pickPool = otherAskerPool.length > 0 ? otherAskerPool : pool;
+  const pick = pickPool[Math.floor(Math.random() * pickPool.length)];
+
+  // Choose asker voice from eligible askers, preferring someone other than lastAsker
+  const askerCands = (lastAsker && pick.askers.length > 1)
+    ? pick.askers.filter(a => a !== lastAsker)
+    : pick.askers;
+  const askerId = askerCands[Math.floor(Math.random() * askerCands.length)] || "elena";
+  const askerNpc = NPCS.find(n => n.id === askerId);
+  const askerName = askerNpc ? askerNpc.name : askerId.toUpperCase();
+
+  let cost = 0;
+  if (pick.baseCost > 0) {
+    const mult = skillLvl("budget") ? 0.75 : 1;
+    const dayScale = 1 + Math.max(0, state.day - 2) * 0.06;
+    const cashPart = Math.max(0, state.cash) * (pick.rare ? 0.05 : 0.015);
+    const raw = Math.max(pick.baseCost * dayScale, Math.min(pick.baseCost * 4, cashPart));
+    cost = Math.max(10, Math.round((raw * mult) / 5) * 5);
+  }
+  const energyCost = pick.energyCost || 0;
+  const happyGain = pick.happyGain || 8;
+  const costStr = cost > 0 ? ("$" + cost.toLocaleString("en-US")) : "";
+  const tpl = (pick.lines && (pick.lines[askerId] || pick.lines.elena || pick.lines.toby)) || ("Could we get " + costStr + " for " + pick.name + "?");
+  const line = tpl.replace("{COST}", costStr);
+
+  state.familyReqHistory[pick.id] = state.day;
+  state.familyReqLastCat = pick.cat;
+  state.familyReqLastAsker = askerId;
+  state.familyRequest = {
+    id: pick.id,
+    cat: pick.cat,
+    name: pick.name,
+    cost,
+    energyCost,
+    diy: !!pick.diy,
+    happyGain,
+    askerId,
+    askerName,
+    line,
+    acceptMsg: pick.acceptMsg || null,
+    diyMsg: pick.diyMsg || null,
+    handled: false,
+    accepted: false
+  };
 }
 
 function promptFamilyRequest(afterCb) {
   const req = state.familyRequest;
   if (!req || req.handled || state.familyLeft) { if (afterCb) afterCb(); return; }
-  say({ s: "ELENA", t: "Could we get $" + req.cost.toLocaleString("en-US") + " for " + req.name + "?" }, () => {
-    askChoice("FAMILY REQ", [
-      { label: "PAY " + fmtCompact(req.cost), dim: state.cash < req.cost, cb: () => {
-        if (state.cash < req.cost) {
-          req.handled = true;
-          state.happiness = Math.max(0, state.happiness - 12);
-          sfx("lose");
-          say("Not enough cash! Happiness -12.", afterCb);
-        } else {
-          state.cash -= req.cost;
-          req.handled = true; req.accepted = true;
-          state.happiness = Math.min(100, state.happiness + 8);
-          sfx("win");
-          say("Paid for " + req.name + ". Happiness +8!", () => { checkFamilyLeft(afterCb); });
-        }
-        saveGame();
-      }},
-      { label: "REFUSE (-12)", cb: () => {
+  const speaker = req.askerName || "ELENA";
+  const line = req.line || ("Could we get $" + req.cost.toLocaleString("en-US") + " for " + req.name + "?");
+  const hGain = req.happyGain || 8;
+  const refuseOpt = { label: "REFUSE (-12)", cb: () => {
+    req.handled = true;
+    state.happiness = Math.max(0, state.happiness - 12);
+    sfx("back");
+    saveGame();
+    say("You refused. Happiness -12.", () => { checkFamilyLeft(afterCb); });
+  }};
+  const opts = [];
+  if (req.cost > 0) {
+    opts.push({ label: "PAY " + fmtCompact(req.cost), dim: state.cash < req.cost, cb: () => {
+      if (state.cash < req.cost) {
         req.handled = true;
         state.happiness = Math.max(0, state.happiness - 12);
-        sfx("back");
-        say("You refused. Happiness -12.", () => { checkFamilyLeft(afterCb); });
+        sfx("lose");
         saveGame();
-      }}
-    ]);
+        say("Not enough cash! Happiness -12.", () => { checkFamilyLeft(afterCb); });
+      } else {
+        state.cash -= req.cost;
+        req.handled = true; req.accepted = true;
+        state.happiness = Math.min(100, state.happiness + hGain);
+        sfx("win");
+        saveGame();
+        say(req.acceptMsg || ("Paid for " + req.name + ". Happiness +" + hGain + "!"), () => { checkFamilyLeft(afterCb); });
+      }
+    }});
+  }
+  if (req.energyCost > 0) {
+    const label = req.diy ? ("DIY (-" + req.energyCost + "E)") : ("HELP (-" + req.energyCost + "E)");
+    opts.push({ label, dim: state.energy < req.energyCost, cb: () => {
+      if (state.energy < req.energyCost) {
+        sfx("bump");
+        say("Need " + req.energyCost + " energy for that!", () => promptFamilyRequest(afterCb));
+        return;
+      }
+      state.energy = Math.max(0, state.energy - req.energyCost);
+      req.handled = true; req.accepted = true;
+      state.happiness = Math.min(100, state.happiness + hGain);
+      sfx("win");
+      saveGame();
+      const msg = req.diy ? (req.diyMsg || ("Fixed it yourself (-" + req.energyCost + "E). Happiness +" + hGain + "!"))
+                          : (req.acceptMsg || ("Helped with " + req.name + " (-" + req.energyCost + "E). Happiness +" + hGain + "!"));
+      say(msg, () => { checkFamilyLeft(afterCb); });
+    }});
+  }
+  opts.push(refuseOpt);
+  say({ s: speaker, t: line }, () => {
+    askChoice(req.name.slice(0, 14), opts);
   });
 }
 
@@ -2396,6 +2647,7 @@ function advanceToNextDay(passedOut) {
   state.exitedHomeToday = false;
   eventActor = null;
   activeApproach = null;
+  clearNpcApproach();
   pendingCasinoEventFlag = false;
 
   // Daily family happiness update
@@ -2431,11 +2683,7 @@ function advanceToNextDay(passedOut) {
     const afterWake = () => {
       checkFamilyLeft(() => {
         resolveDueLoans(() => {
-          const afterBody = () => {
-            if (state.familyRequest && !state.familyRequest.handled) promptFamilyRequest();
-          };
-          if (bodyEv) bodyEv.run(afterBody);
-          else afterBody();
+          if (bodyEv) bodyEv.run(() => {});
         });
       });
     };
@@ -2504,7 +2752,7 @@ function interact() {
     if (npc.id === "rick") { openGasCounter(); return; }
     if (npc.kind === "cashier") { openCashier(); return; }
     if (npc.kind === "billy") { openBillyDoyle(); return; }
-    if (npc.id === "elena" && state.familyRequest && !state.familyRequest.handled) { promptFamilyRequest(); return; }
+    if (state.familyRequest && !state.familyRequest.handled && (state.familyRequest.askerId || "elena") === npc.id) { promptFamilyRequest(); return; }
     say(getNpcLines(npc));
     return;
   }
@@ -2582,7 +2830,20 @@ function drawMapScene(mapId, camOverrideX, camOverrideY, hidePlayer) {
   // Sort characters by Y for authentic GBC overlap
   const actors = [];
   for (const n of NPCS) {
-    if (n.map === mapId && npcVisible(n)) actors.push({ y: n.y * TILE, draw: () => drawCharacter(n.x * TILE - camX, n.y * TILE - camY, n.kind, n.dir, 0, n.floor) });
+    if (n.map === mapId && npcVisible(n)) {
+      const nx = n.drawX !== undefined ? n.drawX : n.x * TILE;
+      const ny = n.drawY !== undefined ? n.drawY : n.y * TILE;
+      actors.push({ y: ny, draw: () => {
+        drawCharacter(nx - camX, ny - camY, n.kind, n.dir, n.stepFrame || 0, n.floor);
+        if (n.alertTimer > 0) {
+          const bx = Math.round(nx - camX + 3);
+          const by = Math.round(ny - camY - 12);
+          ctx.fillStyle = "#181820"; ctx.fillRect(bx, by, 10, 11);
+          ctx.fillStyle = "#f8f8f0"; ctx.fillRect(bx + 1, by + 1, 8, 9);
+          drawText("!", bx + 3, by + 3, "#c82028");
+        }
+      }});
+    }
   }
   if (cutsceneVance && (cutsceneVance.map ? cutsceneVance.map === mapId : mapId === "home")) {
     actors.push({ y: cutsceneVance.y * TILE, draw: () => drawCharacter(cutsceneVance.x * TILE - camX, cutsceneVance.y * TILE - camY, "vance", cutsceneVance.dir, 0, 1) });
@@ -5711,7 +5972,7 @@ const MORNING_EVENTS = [
     state.cash += amt; if (state.cash > state.stats.peakCash) state.stats.peakCash = state.cash;
     state.happiness = Math.min(100, state.happiness + 10);
     sfx("win"); addEventLog("Family bonus", "+" + fmtCompact(amt) + " H+10"); saveGame();
-    say({ s: "ELENA", t: "Before you go — got a bonus at work! +" + fmtMoney(amt) + " and Happiness +10." }, done);
+    say({ s: "ELENA", t: "Got a bonus at work! +" + fmtMoney(amt) + " and Happiness +10." }, done);
   }},
   { id: "gas_tip", trigger: "town", npc: "rick", cond: () => (state.day - (state.lastWorkedDay || -99)) <= 2, run: (done) => {
     const amt = scaledGain(150, 0.03, 150, 1500);
@@ -5757,7 +6018,7 @@ const MORNING_EVENTS = [
   // BAD (7)
   { id: "car_broke", trigger: "doorstep", npc: "family", run: (done) => {
     const cost = scaledCost(150, 0.08, 150, 2500);
-    say({ s: state.familyLeft ? "NEIGHBOR" : "ELENA", t: "Before you go — car won't turn over. Starter's dead. Repair is " + fmtMoney(cost) + "." }, () => {
+    say({ s: state.familyLeft ? "NEIGHBOR" : "ELENA", t: (state.familyLeft ? "Before you go — c" : "C") + "ar won't turn over. Starter's dead. Repair is " + fmtMoney(cost) + "." }, () => {
       askChoice("CAR BROKE", makeCashOrDebtOptions(cost, "PAY", (how) => {
         addEventLog("Car broke down", how); saveGame();
         say("Mechanic fixed it (" + how + ").", done);
@@ -5770,7 +6031,7 @@ const MORNING_EVENTS = [
   }},
   { id: "fridge_died", trigger: "doorstep", npc: "family", run: (done) => {
     const cost = scaledCost(200, 0.06, 200, 3000);
-    say({ s: state.familyLeft ? "NEIGHBOR" : "ELENA", t: "Before you go — the fridge died. Food spoiled. Replace for " + fmtMoney(cost) + "." }, () => {
+    say({ s: state.familyLeft ? "NEIGHBOR" : "ELENA", t: (state.familyLeft ? "Before you go — t" : "T") + "he fridge died. Food spoiled. Replace for " + fmtMoney(cost) + "." }, () => {
       askChoice("FRIDGE DIED", makeCashOrDebtOptions(cost, "PAY", (how) => {
         addEventLog("Fridge died", how); saveGame();
         say("Stocked a cheap fridge (" + how + ").", done);
@@ -5796,7 +6057,7 @@ const MORNING_EVENTS = [
   }},
   { id: "pipe_burst", trigger: "doorstep", npc: "family", run: (done) => {
     const cost = scaledCost(250, 0.08, 250, 3500);
-    say({ s: state.familyLeft ? "NEIGHBOR" : "ELENA", t: "Before you go — pipe burst under the sink! Plumber wants " + fmtMoney(cost) + "." }, () => {
+    say({ s: state.familyLeft ? "NEIGHBOR" : "ELENA", t: (state.familyLeft ? "Before you go — p" : "P") + "ipe burst under the sink! Plumber wants " + fmtMoney(cost) + "." }, () => {
       askChoice("PIPE BURST", makeCashOrDebtOptions(cost, "PAY", (how) => {
         addEventLog("Pipe burst", how); saveGame();
         say("Pipe patched (" + how + ").", done);
@@ -6021,6 +6282,165 @@ function triggerMorningEvent(afterCb) {
   const ev = rollMorningEvent();
   if (ev) ev.run(afterCb || (() => {}));
   else if (afterCb) afterCb();
+}
+
+function isHouseholdDoorEvent(ev) {
+  if (!ev || ev.trigger !== "doorstep" || state.familyLeft) return false;
+  return ev.npc === "elena" || ev.npc === "toby" || ev.npc === "family";
+}
+
+function clearNpcApproach() {
+  if (activeNpcApproach && activeNpcApproach.npc) {
+    const n = activeNpcApproach.npc;
+    delete n.drawX; delete n.drawY; n.stepFrame = 0; n.alertTimer = 0;
+  }
+  activeNpcApproach = null;
+}
+
+function dirToward(fx, fy, tx, ty) {
+  const dx = tx - fx, dy = ty - fy;
+  if (Math.abs(dx) >= Math.abs(dy)) return dx > 0 ? "right" : dx < 0 ? "left" : "down";
+  return dy > 0 ? "down" : "up";
+}
+
+function pickApproachGoals(mapId, px, py) {
+  const m = MAPS[mapId];
+  const dirs = py >= m.h - 1
+    ? [[0, -1], [-1, 0], [1, 0], [0, 1]]
+    : [[0, -1], [-1, 0], [1, 0], [0, 1]];
+  const nonWarp = [], warpFallback = [];
+  for (const [dx, dy] of dirs) {
+    const gx = px + dx, gy = py + dy;
+    if (gx < 0 || gy < 0 || gx >= m.w || gy >= m.h) continue;
+    if (SOLID_TILES.has(getTileAt(mapId, gx, gy))) continue;
+    if (m.warps && m.warps[gx + "," + gy]) warpFallback.push({ x: gx, y: gy });
+    else nonWarp.push({ x: gx, y: gy });
+  }
+  return nonWarp.concat(warpFallback);
+}
+
+function findNpcPath(mapId, sx, sy, goals, ignoreNpcId, ignoreOtherNpcs) {
+  const m = MAPS[mapId];
+  const goalSet = new Set(goals.map(g => g.x + "," + g.y));
+  const goalRank = new Map(goals.map((g, i) => [g.x + "," + g.y, i]));
+  const px = state.player.x, py = state.player.y;
+  const startKey = sx + "," + sy;
+  if (goalSet.has(startKey)) return [{ x: sx, y: sy }];
+  const queue = [{ x: sx, y: sy }];
+  const parent = new Map([[startKey, null]]);
+  let best = null;
+  let bestDist = Infinity;
+  let bestRank = Infinity;
+  const stepDirs = [[0, -1], [0, 1], [-1, 0], [1, 0]];
+  while (queue.length > 0) {
+    const cur = queue.shift();
+    const dist = Math.abs(cur.x - sx) + Math.abs(cur.y - sy);
+    if (best !== null && dist > bestDist) break;
+    const ck = cur.x + "," + cur.y;
+    if (goalSet.has(ck)) {
+      const r = goalRank.get(ck);
+      if (dist < bestDist || (dist === bestDist && r < bestRank)) {
+        best = ck; bestDist = dist; bestRank = r;
+      }
+      continue;
+    }
+    for (const [dx, dy] of stepDirs) {
+      const nx = cur.x + dx, ny = cur.y + dy;
+      if (nx < 0 || ny < 0 || nx >= m.w || ny >= m.h) continue;
+      const nk = nx + "," + ny;
+      if (parent.has(nk)) continue;
+      if (nx === px && ny === py) continue;
+      if (SOLID_TILES.has(getTileAt(mapId, nx, ny))) continue;
+      if (!ignoreOtherNpcs && isNpcAt(mapId, nx, ny, ignoreNpcId)) continue;
+      parent.set(nk, ck);
+      queue.push({ x: nx, y: ny });
+    }
+  }
+  if (!best) return null;
+  const path = [];
+  let k = best;
+  while (k !== null) {
+    const [xStr, yStr] = k.split(",");
+    path.push({ x: Number(xStr), y: Number(yStr) });
+    k = parent.get(k);
+  }
+  path.reverse();
+  return path;
+}
+
+function startNpcWalkApproach(npc, onArrive) {
+  const mapId = npc.map;
+  const goals = pickApproachGoals(mapId, state.player.x, state.player.y);
+  let path = findNpcPath(mapId, npc.x, npc.y, goals, npc.id, false);
+  if (!path) path = findNpcPath(mapId, npc.x, npc.y, goals, npc.id, true);
+  if (!path || path.length === 0) path = [{ x: npc.x, y: npc.y }];
+  const steps = Math.max(0, path.length - 1);
+  // Hurried pace when far away so the approach is always brisk
+  const speed = steps >= 5 ? 96 : steps >= 3 ? 76 : 56;
+  npc.dir = steps > 0 ? dirToward(npc.x, npc.y, path[1].x, path[1].y) : dirToward(npc.x, npc.y, state.player.x, state.player.y);
+  npc.drawX = npc.x * TILE;
+  npc.drawY = npc.y * TILE;
+  npc.stepFrame = 0;
+  npc.alertTimer = 0.5;
+  activeNpcApproach = {
+    npc,
+    path,
+    pathIdx: 0,
+    alertTimer: 0.5,
+    speed,
+    stepAcc: 0,
+    onArrive
+  };
+  scene = "cutscene";
+  sfx("phone");
+}
+
+function checkHomeDoorIntercept() {
+  if (state.player.map !== "home" || state.familyLeft) return false;
+  if (activeNpcApproach || activeApproach || scene !== "overworld") return false;
+  const finishToOverworld = () => {
+    scene = "overworld";
+    saveGame();
+  };
+  // 1) Household doorstep event (real Elena NPC walks over inside home)
+  const qev = (state.queuedEvent && state.queuedEvent.trigger === "doorstep") ? getEventById(state.queuedEvent.id) : null;
+  if (qev && isHouseholdDoorEvent(qev)) {
+    const npcId = qev.npc === "toby" ? "toby" : "elena";
+    const npc = NPCS.find(n => n.id === npcId && n.map === "home" && npcVisible(n));
+    if (npc) {
+      state.queuedEvent = null;
+      saveGame();
+      startNpcWalkApproach(npc, () => {
+        say({ s: npc.name, t: "Wait — before you go..." }, () => {
+          qev.run(() => {
+            // If a family request from the SAME NPC is also pending, handle it in the same conversation
+            const req = state.familyRequest;
+            if (req && !req.handled && (req.askerId || "elena") === npc.id) {
+              promptFamilyRequest(finishToOverworld);
+            } else {
+              finishToOverworld();
+            }
+          });
+        });
+      });
+      return true;
+    }
+  }
+  // 2) Daily family request (actual asking family member walks over inside home)
+  const req = state.familyRequest;
+  if (req && !req.handled) {
+    const askerId = req.askerId || "elena";
+    const npc = NPCS.find(n => n.id === askerId && n.map === "home" && npcVisible(n));
+    if (npc) {
+      startNpcWalkApproach(npc, () => {
+        say({ s: npc.name, t: "Wait — before you go..." }, () => {
+          promptFamilyRequest(finishToOverworld);
+        });
+      });
+      return true;
+    }
+  }
+  return false;
 }
 
 function findApproachTile(mapId, px, py) {
@@ -6548,6 +6968,50 @@ function drawBillyDuel() {
 function updateOverworld(dt) {
   // Opening & Collector / Doorstep / Event cutscenes
   if (scene === "cutscene") {
+    // Run REAL NPC "!" alert + BFS hurried walk-up approach inside home (no spawning/teleporting)
+    if (activeNpcApproach && activeNpcApproach.npc) {
+      const ap = activeNpcApproach;
+      const n = ap.npc;
+      if (ap.alertTimer > 0) {
+        ap.alertTimer -= dt;
+        n.alertTimer = Math.max(0, ap.alertTimer);
+        return;
+      }
+      if (ap.pathIdx < ap.path.length - 1) {
+        const nextTile = ap.path[ap.pathIdx + 1];
+        const tx = nextTile.x * TILE;
+        const ty = nextTile.y * TILE;
+        const dx = tx - n.drawX;
+        const dy = ty - n.drawY;
+        const dist = Math.hypot(dx, dy);
+        n.dir = dirToward(n.x, n.y, nextTile.x, nextTile.y);
+        if (dist > 1.0) {
+          const step = ap.speed * dt;
+          n.drawX += (dx / dist) * Math.min(step, dist);
+          n.drawY += (dy / dist) * Math.min(step, dist);
+          ap.stepAcc += dt;
+          n.stepFrame = (Math.floor(ap.stepAcc * 7) % 2) + 1;
+          return;
+        }
+        n.x = nextTile.x;
+        n.y = nextTile.y;
+        n.drawX = tx;
+        n.drawY = ty;
+        ap.pathIdx++;
+        if (ap.pathIdx < ap.path.length - 1) return;
+      }
+      // Arrived adjacent to player: face each other and start dialogue
+      n.stepFrame = 0;
+      n.alertTimer = 0;
+      delete n.drawX;
+      delete n.drawY;
+      n.dir = dirToward(n.x, n.y, state.player.x, state.player.y);
+      state.player.dir = dirToward(state.player.x, state.player.y, n.x, n.y);
+      const arrive = ap.onArrive;
+      activeNpcApproach = null;
+      if (arrive) arrive();
+      return;
+    }
     // Run NPC "!" alert + walk-up approach animation before dialogue starts
     if (activeApproach && eventActor) {
       if (activeApproach.alertTimer > 0) {
@@ -6615,6 +7079,12 @@ function updateOverworld(dt) {
       moveAnim.active = false;
       state.player.x = moveAnim.tx;
       state.player.y = moveAnim.ty;
+      // Intercept heading for front door inside home before warping out
+      if (state.player.map === "home") {
+        const atDoor = state.player.y === 8 && (state.player.x === 4 || state.player.x === 5);
+        const approachingDoor = state.player.y === 7 && (state.player.x === 4 || state.player.x === 5) && moveAnim.fy < 7;
+        if ((atDoor || approachingDoor) && checkHomeDoorIntercept()) return;
+      }
       // Check step warp
       const key = state.player.x + "," + state.player.y;
       const w = MAPS[state.player.map].warps[key];
@@ -6668,9 +7138,17 @@ function updateOverworld(dt) {
     state.player.dir = dir;
     let nx = state.player.x + (dir === "right" ? 1 : dir === "left" ? -1 : 0);
     let ny = state.player.y + (dir === "down" ? 1 : dir === "up" ? -1 : 0);
-    // Allow stepping directly onto door mats/warps
+    // Allow stepping directly onto door mats/warps (or pressing outward from a warp tile to leave)
     const m = MAPS[state.player.map];
-    if (nx < 0 || ny < 0 || nx >= m.w || ny >= m.h) { sfx("bump"); return; }
+    if (nx < 0 || ny < 0 || nx >= m.w || ny >= m.h) {
+      const curWarp = m.warps && m.warps[state.player.x + "," + state.player.y];
+      if (curWarp && ny >= m.h) {
+        if (state.player.map === "home" && checkHomeDoorIntercept()) return;
+        warpTo(curWarp.map, curWarp.x, curWarp.y, curWarp.dir);
+        return;
+      }
+      sfx("bump"); return;
+    }
     const wk = nx + "," + ny;
     if (!m.warps[wk] && isBlocked(state.player.map, nx, ny, false)) {
       if (just[dir]) sfx("bump");
