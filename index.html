@@ -1179,6 +1179,12 @@ canvas.addEventListener("pointerdown", (e) => {
     const gy = ((e.clientY - r.top) / r.height) * H;
     if (rouletteHandlePointer(gx, gy)) return;
   }
+  if (scene === "casinoGame" && cg && cg.type === "plinko" && cg.phase === "play" && typeof plinkoHandlePointer === "function") {
+    const r = canvas.getBoundingClientRect();
+    const gx = ((e.clientX - r.left) / r.width) * W;
+    const gy = ((e.clientY - r.top) / r.height) * H;
+    if (plinkoHandlePointer(gx, gy)) return;
+  }
   if (e.pointerType === "touch") return;
   if (e.button === 0 && !document.body.classList.contains("touch-mode")) { pressBtn("a"); setTimeout(() => releaseBtn("a"), 60); }
 });
@@ -2069,15 +2075,27 @@ function drawTile(code, sx, sy, mapId, col, row) {
       }
       break;
     }
-    case "n": { // White picket fence — straight auto-connecting rectangle runs, even pickets, corner/end posts
+    case "n": { // White picket fence — straight auto-connecting yard runs flush to house walls, even pickets, corner/end posts
       drawTile(".", sx, sy, mapId, c, r);
-      const lf = getTileAt(mapId, c - 1, r) === "n";
-      const rt = getTileAt(mapId, c + 1, r) === "n";
+      const lfTile = getTileAt(mapId, c - 1, r);
+      const rtTile = getTileAt(mapId, c + 1, r);
+      const lf = lfTile === "n" || lfTile === "h";
+      const rt = rtTile === "n" || rtTile === "h";
       const up = getTileAt(mapId, c, r - 1) === "n";
       const dn = getTileAt(mapId, c, r + 1) === "n";
       const isCorner = (lf || rt) && (up || dn);
       const isVertOnly = (up || dn) && !lf && !rt;
-      drawShadowStrip(sx + (isVertOnly ? 5 : 0), sy + 13, isVertOnly ? 6 : 16, 2, 0.24);
+      if (isVertOnly) {
+        drawShadowStrip(sx + 5, sy + 13, 6, 2, 0.24);
+      } else if (lf && rt) {
+        drawShadowStrip(sx, sy + 13, 16, 2, 0.24);
+      } else if (rt) {
+        drawShadowStrip(sx + 5, sy + 13, 11, 2, 0.24);
+      } else if (lf) {
+        drawShadowStrip(sx, sy + 13, 11, 2, 0.24);
+      } else {
+        drawShadowStrip(sx + 5, sy + 13, 6, 2, 0.24);
+      }
       // Rails
       ctx.fillStyle = "#8a7e70";
       if (lf) ctx.fillRect(sx, sy + 7, 8, 2);
@@ -2086,14 +2104,20 @@ function drawTile(code, sx, sy, mapId, col, row) {
       if (rt) ctx.fillRect(sx + 8, sy + 12, 8, 2);
       if (up) ctx.fillRect(sx + 6, sy, 4, 8);
       if (dn) ctx.fillRect(sx + 6, sy + 8, 4, 8);
-      // Vertical run pickets (clean centered white posts)
+      // Vertical run pickets (even 4px picket rhythm along side runs)
       if (up || dn) {
+        const vy0 = up ? 0 : 4;
+        const vy1 = dn ? 16 : 12;
         ctx.fillStyle = "#f2ece2";
-        ctx.fillRect(sx + 6, sy + (up ? 0 : 3), 4, (up && dn ? 16 : up ? 12 : 13));
+        ctx.fillRect(sx + 6, sy + vy0, 4, vy1 - vy0);
         ctx.fillStyle = "#c8bcb0";
-        ctx.fillRect(sx + 9, sy + (up ? 0 : 3), 1, (up && dn ? 16 : up ? 12 : 13));
+        ctx.fillRect(sx + 9, sy + vy0, 1, vy1 - vy0);
+        ctx.fillStyle = "#b0a496";
+        for (let py = 2; py < 16; py += 4) {
+          if (py >= vy0 && py < vy1) ctx.fillRect(sx + 6, sy + py, 4, 1);
+        }
       }
-      // Horizontal run pickets (even 4px spacing across tile seams!)
+      // Horizontal run pickets (even 4px spacing across tile seams and flush to house walls!)
       if (lf || rt) {
         const pxStart = lf ? 1 : 6;
         const pxEnd = rt ? 16 : 10;
@@ -2105,7 +2129,7 @@ function drawTile(code, sx, sy, mapId, col, row) {
           ctx.fillRect(sx + px, sy + 5, 2, 1);
         }
       }
-      // Crisp square post at corners and fence ends (e.g. gate posts!)
+      // Crisp square post at corners and gate ends
       if (isCorner || (lf && !rt) || (!lf && rt) || (up && !dn) || (!up && dn)) {
         ctx.fillStyle = "#8a7e70"; ctx.fillRect(sx + 5, sy + 3, 6, 12);
         ctx.fillStyle = "#f8f4ec"; ctx.fillRect(sx + 6, sy + 4, 4, 10);
@@ -3185,7 +3209,7 @@ const MAPS = {
       "T.,,,,,,,,,,,,,,,,,,..T..(.T",
       "T..f...,,.(.;)..(.,,...f...T",
       "T.rrr..,,.T.wwww..,,.f.....T",
-      "T.hHh..,,.f.wwww.(,,.ggggggT",
+      "TnhHhn.,,.f.wwww.(,,.ggggggT",
       "Tn.,.n.,,.(.wwww.f,,.qqqqGqT",
       "Tnn,nn.,,.(..f...(,,.,,,,,,T",
       "T..,,,,,,,,,,,,,,,,,,,P,P,,T",
@@ -7428,6 +7452,18 @@ function updateBetPhase(dt) {
   if (just.a) {
     if (!freeOn && state.cash < minAllowed) { sfx("bump"); cg.msg = "NEED " + fmtMoney(minAllowed); return; }
     if (!freeOn && cg.bet > state.cash) { sfx("bump"); cg.msg = "INSUFFICIENT CASH"; return; }
+    if (cg.type === "plinko") {
+      const hasComp = state.activeEffects && state.activeEffects.compGamesLeft > 0;
+      if (!hasComp && !hasEnergy(GAME_META.plinko.energy)) {
+        sfx("bump");
+        cg.exhaustedOpen = true;
+        return;
+      }
+      sfx("select");
+      cg.msg = "";
+      plinkoEnterDropMode();
+      return;
+    }
     sfx("select");
     cg.phase = "confirm";
     cg.msg = "";
@@ -7985,84 +8021,336 @@ function slotsDraw() {
   } else drawBetFooter();
 }
 
-// ---------- 8.3 PLINKO ----------
+// ---------- 8.3 PLINKO (Multi-Ball Drop Mode) ----------
 // Tuned 8-row payouts (binomial C(8,k)/256) => ~94-96% RTP
 const PLINKO_RISK = [
   { name: "LOW",  mults: [10, 2.5, 1.3, 0.7, 0.5, 0.7, 1.3, 2.5, 10] },
   { name: "MED",  mults: [20, 3.2, 1.3, 0.5, 0.3, 0.5, 1.3, 3.2, 20] },
   { name: "HIGH", mults: [50, 3.0, 0.8, 0.3, 0.2, 0.3, 0.8, 3.0, 50] }
 ];
+const PLINKO_MAX_BALLS = 10;
+
+function plinkoEnterDropMode() {
+  const risk = (cg.data && cg.data.risk) || 0;
+  const recent = (cg.data && Array.isArray(cg.data.recent)) ? cg.data.recent.slice(0, 4) : [];
+  cg.phase = "play";
+  cg.bonusMsg = "";
+  cg.fxQueue = [];
+  cg.isFreeBet = false;
+  cg.data = {
+    risk,
+    balls: [],
+    slotFlash: new Array(9).fill(0),
+    recent,
+    exiting: false,
+    menuOpen: false,
+    menuCursor: 0,
+    pendingPassOut: false,
+    lastPegSfxAt: -1,
+    nextBallId: 1
+  };
+}
 function plinkoStart() {
-  const risk = cg.data.risk || 0;
-  // Path of 8 left/right choices (-0.5 or +0.5)
+  plinkoEnterDropMode();
+}
+function plinkoCanDrop() {
+  if (!cg || cg.type !== "plinko" || cg.phase !== "play" || !cg.data) return { ok: false, reason: "" };
+  const d = cg.data;
+  if (d.exiting || d.menuOpen) return { ok: false, reason: "FINISHING..." };
+  if (d.balls.length >= PLINKO_MAX_BALLS) return { ok: false, reason: "MAX BALLS" };
+  const hasComp = !!(state.activeEffects && state.activeEffects.compGamesLeft > 0);
+  if (!hasComp && !hasEnergy(GAME_META.plinko.energy)) return { ok: false, reason: "NO ENERGY" };
+  const freeOn = !!(state.activeEffects && state.activeEffects.onTheHouseActive);
+  if (!freeOn && state.cash < cg.bet) return { ok: false, reason: "LOW CASH" };
+  return { ok: true, reason: "" };
+}
+function plinkoTryDrop() {
+  const chk = plinkoCanDrop();
+  if (!chk.ok) { sfx("bump"); return false; }
+  const d = cg.data;
+  // Deduct bet on drop; ON THE HOUSE applies to the first dropped ball only
+  let ballBet = cg.bet;
+  let ballIsFree = false;
+  if (state.activeEffects && state.activeEffects.onTheHouseActive) {
+    state.activeEffects.onTheHouseActive = false;
+    ballBet = cg.lim.max;
+    ballIsFree = true;
+  } else {
+    state.cash -= ballBet;
+  }
+  // Deduct energy on drop (defer pass-out until all balls in play finish & pay out)
+  if (state.activeEffects && state.activeEffects.compGamesLeft > 0) {
+    state.activeEffects.compGamesLeft -= 1;
+  } else {
+    const cost = getEnergyCost(GAME_META.plinko.energy);
+    state.energy = Math.max(0, state.energy - cost);
+    if (state.energy < 0.01) state.energy = 0;
+    if (state.energy <= 25 && state.energy > 0 && !state.tiredWarned) state.tiredWarned = true;
+    if (state.energy === 0) d.pendingPassOut = true;
+  }
+  // Independent 8-row path with existing luck shift formula
   const lk = getLuckShift();
   const path = [];
-  let pos = 4; // center slot index target
+  let pos = 4;
   for (let r = 0; r < 8; r++) {
-    // Subtle outward bias with luck (since edges pay higher!)
     const bias = pos < 4 ? -(lk * 0.8) : pos > 4 ? (lk * 0.8) : 0;
     const goRight = Math.random() < (0.5 + bias);
     path.push(goRight ? 1 : -1);
     pos += goRight ? 0.5 : -0.5;
   }
-  cg.data = { risk, path, row: 0, t: 0, bx: 80, by: 22, slot: Math.round(pos) };
+  d.balls.push({
+    id: d.nextBallId++,
+    bet: ballBet,
+    isFreeBet: ballIsFree,
+    risk: d.risk || 0,
+    path,
+    row: 0,
+    t: 0,
+    bx: 80,
+    by: 23,
+    slot: Math.round(pos),
+    xOff: (Math.random() - 0.5) * 2.4
+  });
+  sfx("select");
+  return true;
+}
+function plinkoSettleBall(b, m) {
+  let finalPay = Math.round(b.bet * m);
+  let tag = "";
+  // DEAD HEAT: first applicable losing ball becomes a push (not on free bet)
+  if (finalPay < b.bet && !b.isFreeBet && state.activeEffects && state.activeEffects.deadHeatActive) {
+    state.activeEffects.deadHeatActive = false;
+    finalPay = b.bet;
+    tag = "DH";
+  }
+  // DOUBLE DOWN COLA: first applicable winning ball pays 2x
+  if (finalPay > b.bet && state.activeEffects && state.activeEffects.doubleDownActive) {
+    state.activeEffects.doubleDownActive = false;
+    finalPay = finalPay * 2;
+    tag = "2X";
+  }
+  if (b.isFreeBet && !tag) tag = "OH";
+  const realPay = recordGameResult(b.isFreeBet ? 0 : b.bet, finalPay, true);
+  const net = b.isFreeBet ? realPay : (realPay - b.bet);
+  cg.data.slotFlash[b.slot] = 0.45;
+  cg.data.recent.unshift({ mult: m, pay: realPay, net, bet: b.bet, tag });
+  if (cg.data.recent.length > 4) cg.data.recent.length = 4;
+}
+function plinkoBeginExit() {
+  if (!cg || cg.type !== "plinko" || cg.phase !== "play" || !cg.data) return;
+  const d = cg.data;
+  if (d.menuOpen || d.exiting) return;
+  sfx("back");
+  d.exiting = true;
+  if (d.balls.length === 0) {
+    d.menuOpen = true;
+    d.menuCursor = 0;
+  }
+}
+function plinkoMenuSelect(idx) {
+  if (!cg || !cg.data) return;
+  const d = cg.data;
+  if (idx === 0) {
+    // CHANGE BET -> return to bet selection cleanly
+    sfx("select");
+    const freeOn = !!(state.activeEffects && state.activeEffects.onTheHouseActive);
+    const maxAllowed = Math.min(cg.lim.max, Math.floor(state.cash));
+    cg.phase = "bet";
+    cg.msg = "";
+    cg.bonusMsg = "";
+    cg.isFreeBet = false;
+    cg.bet = freeOn ? cg.lim.max : clamp(cg.bet, cg.lim.min, Math.max(cg.lim.min, maxAllowed));
+    d.exiting = false;
+    d.menuOpen = false;
+    d.balls = [];
+  } else {
+    // LEAVE -> return to casino floor
+    sfx("back");
+    cg = null;
+    scene = "overworld";
+  }
+}
+function plinkoHandlePointer(gx, gy) {
+  if (!cg || cg.type !== "plinko" || cg.phase !== "play" || !cg.data) return false;
+  const d = cg.data;
+  if (d.menuOpen) {
+    if (gx >= 28 && gx <= 132 && gy >= 53 && gy <= 66) { plinkoMenuSelect(0); return true; }
+    if (gx >= 28 && gx <= 132 && gy >= 67 && gy <= 80) { plinkoMenuSelect(1); return true; }
+    return true;
+  }
+  if (d.exiting) return true;
+  if (gx >= 7 && gx <= 103 && gy >= 118 && gy <= 137) { plinkoTryDrop(); return true; }
+  if (gx >= 107 && gx <= 153 && gy >= 118 && gy <= 137) { plinkoBeginExit(); return true; }
+  return true;
 }
 function plinkoUpdate(dt) {
   const d = cg.data;
-  d.t += dt * 5.2;
-  if (d.t >= 1) {
-    d.t -= 1;
-    sfx("peg", d.row);
-    d.row++;
-    if (d.row >= 8) {
-      const m = PLINKO_RISK[d.risk].mults[d.slot];
-      finishGame(Math.round(cg.bet * m), "SLOT " + m + "x!");
-      return;
-    }
+  for (let i = 0; i < 9; i++) {
+    if (d.slotFlash[i] > 0) d.slotFlash[i] = Math.max(0, d.slotFlash[i] - dt);
   }
-  // Compute ball position cleanly
-  let x = 80;
-  for (let i = 0; i < d.row; i++) x += d.path[i] * 7;
-  const dir = d.path[d.row] || 0;
-  d.bx = x + dir * 7 * d.t;
-  d.by = 23 + d.row * 8 + d.t * 8 - Math.sin(d.t * Math.PI) * 3.5;
+  // Update all balls independently & concurrently
+  for (let i = d.balls.length - 1; i >= 0; i--) {
+    const b = d.balls[i];
+    b.t += dt * 5.2;
+    if (b.t >= 1) {
+      b.t -= 1;
+      if (globalTime - d.lastPegSfxAt >= 0.035) {
+        d.lastPegSfxAt = globalTime;
+        sfx("peg", b.row);
+      }
+      b.row++;
+      if (b.row >= 8) {
+        const m = PLINKO_RISK[b.risk].mults[b.slot];
+        d.balls.splice(i, 1);
+        plinkoSettleBall(b, m);
+        continue;
+      }
+    }
+    let x = 80;
+    for (let k = 0; k < b.row; k++) x += b.path[k] * 7;
+    const dir = b.path[b.row] || 0;
+    b.bx = x + dir * 7 * b.t + b.xOff;
+    b.by = 23 + b.row * 7 + b.t * 7 - Math.sin(b.t * Math.PI) * 3.0;
+  }
+  // Deferred exhaustion pass-out once all balls in play have paid out
+  if (d.pendingPassOut && d.balls.length === 0) {
+    d.pendingPassOut = false;
+    cg = null;
+    triggerPassOut();
+    return;
+  }
+  // Once exiting balls finish settling, show CHANGE BET / LEAVE menu
+  if (d.exiting && !d.menuOpen && d.balls.length === 0) {
+    d.menuOpen = true;
+    d.menuCursor = 0;
+    return;
+  }
+  if (d.menuOpen) {
+    if (just.up || just.down || just.left || just.right) { d.menuCursor = 1 - d.menuCursor; sfx("cursor"); }
+    if (just.a) { plinkoMenuSelect(d.menuCursor); return; }
+    if (just.b) { sfx("back"); d.menuOpen = false; d.exiting = false; return; }
+    return;
+  }
+  if (!d.exiting) {
+    if (just.a) plinkoTryDrop();
+    else if (just.b) plinkoBeginExit();
+  }
 }
 function plinkoDraw() {
-  const risk = cg.data.risk || 0;
+  const d = cg.data || {};
+  const risk = d.risk || 0;
   const info = PLINKO_RISK[risk];
-  drawText("RISK:" + info.name, 8, 19, "#ffe868");
-  if (cg.phase === "bet") drawText("START:RISK", W - 8, 19, "#d8e0f0", "right");
+  const balls = Array.isArray(d.balls) ? d.balls : [];
+  const slotFlash = Array.isArray(d.slotFlash) ? d.slotFlash : [];
+  const recent = Array.isArray(d.recent) ? d.recent : [];
+
+  drawText("RISK:" + info.name, 6, 19, "#ffe868");
+  if (cg.phase === "bet") {
+    drawText("START:RISK", W - 6, 19, "#d8e0f0", "right");
+  } else {
+    const bLabel = d.exiting && balls.length > 0
+      ? ("SETTLING:" + balls.length)
+      : ("BALLS:" + balls.length + "/" + PLINKO_MAX_BALLS);
+    drawText(bLabel, W - 6, 19, balls.length > 0 ? "#80f0a0" : "#d8e0f0", "right");
+  }
 
   // Draw pegs (8 rows)
   for (let r = 0; r < 8; r++) {
     const count = r + 2;
-    const py = 27 + r * 8;
+    const py = 27 + r * 7;
     const startX = 80 - ((count - 1) * 14) / 2;
     for (let c = 0; c < count; c++) {
       ctx.fillStyle = "#f0f0e8";
       ctx.fillRect(Math.round(startX + c * 14) - 1, py, 2, 2);
     }
   }
-  // Draw 9 payout slots
+  // Draw 9 payout slots (always visible)
   for (let i = 0; i < 9; i++) {
     const sx = 80 - 4 * 14 + i * 14 - 6;
     const m = info.mults[i];
-    const hit = cg.phase === "done" && cg.data.slot === i;
+    const hit = (slotFlash[i] || 0) > 0;
     ctx.fillStyle = hit ? "#ffe868" : (m >= 10 ? "#c82830" : m >= 1.2 ? "#d88020" : "#304868");
-    ctx.fillRect(Math.round(sx), 93, 13, 10);
+    ctx.fillRect(Math.round(sx), 81, 13, 10);
     const lbl = m >= 10 ? String(m) : (m < 1 ? "." + Math.round(m * 10) : (m % 1 ? String(m).slice(0,3) : m + "x"));
-    drawText(lbl.slice(0, 2), Math.round(sx) + 6, 95, hit ? "#141418" : "#f8f8f0", "center");
+    drawText(lbl.slice(0, 2), Math.round(sx) + 6, 83, hit ? "#141418" : "#f8f8f0", "center");
   }
-  // Ball
-  if (cg.phase === "play") {
-    ctx.fillStyle = "#ffe868";
-    ctx.fillRect(Math.round(cg.data.bx) - 2, Math.round(cg.data.by) - 2, 5, 5);
+
+  // Draw all active balls concurrently
+  for (let i = 0; i < balls.length; i++) {
+    const b = balls[i];
+    const bx = Math.round(b.bx), by = Math.round(b.by);
+    ctx.fillStyle = b.isFreeBet ? "#58e8f8" : "#ffe868";
+    ctx.fillRect(bx - 2, by - 2, 5, 5);
     ctx.fillStyle = "#181820";
-    ctx.fillRect(Math.round(cg.data.bx) - 1, Math.round(cg.data.by) - 1, 3, 3);
+    ctx.fillRect(bx - 1, by - 1, 3, 3);
     ctx.fillStyle = "#ffffff";
-    ctx.fillRect(Math.round(cg.data.bx) - 1, Math.round(cg.data.by) - 1, 2, 2);
-    drawBox(2, H - 36, W - 4, 34);
-    drawText("DROPPING...", 80, H - 22, "#141418", "center");
+    ctx.fillRect(bx - 1, by - 1, 2, 2);
+  }
+
+  // Last payouts strip (y = 93..103)
+  ctx.fillStyle = "#14141c"; ctx.fillRect(2, 93, W - 4, 10);
+  ctx.fillStyle = "#384050"; ctx.fillRect(2, 93, W - 4, 1); ctx.fillRect(2, 102, W - 4, 1);
+  if (recent.length === 0) {
+    drawMicroText("LAST PAYOUTS: NONE YET", 80, 96, "#8892a4", "center");
+  } else {
+    let rx = 5;
+    for (let i = 0; i < recent.length; i++) {
+      const rec = recent[i];
+      const txt = rec.tag ? (rec.tag + " " + fmtCompact(rec.pay)) : (rec.mult + "x " + fmtCompact(rec.pay));
+      const tw = measureMicroText(txt);
+      if (rx + tw > W - 5) break;
+      const col = (rec.mult >= 10 || rec.tag === "2X") ? "#ffe868" : (rec.net > 0 ? "#58f080" : (rec.net === 0 ? "#78c8f8" : "#f07880"));
+      drawMicroText(txt, rx, 96, col);
+      rx += tw + 6;
+    }
+  }
+
+  // Controls footer
+  if (cg.phase === "play") {
+    drawBox(2, 105, W - 4, 37);
+    const freeOn = !!(state.activeEffects && state.activeEffects.onTheHouseActive);
+    const betTxt = freeOn ? ("FREE: " + fmtCompact(cg.lim.max)) : ("BET: " + fmtMoney(cg.bet));
+    drawPropText(betTxt, 7, 109, freeOn ? "#187840" : "#141418");
+    const statusTxt = d.exiting ? ("SETTLING: " + balls.length) : ("IN PLAY: " + balls.length);
+    drawPropText(statusTxt, W - 7, 109, d.exiting ? "#986810" : (balls.length > 0 ? "#187840" : "#505868"), "right");
+
+    // Big DROP button (x=7..103, y=118..137)
+    const chk = plinkoCanDrop();
+    ctx.fillStyle = chk.ok ? "#0e2818" : "#58605c";
+    ctx.fillRect(7, 118, 96, 19);
+    ctx.fillStyle = chk.ok ? "#188840" : "#9aa49e";
+    ctx.fillRect(8, 119, 94, 17);
+    ctx.fillStyle = chk.ok ? "#48c870" : "#b8c0bc";
+    ctx.fillRect(8, 119, 94, 2);
+    const dropLbl = chk.ok ? "DROP (A)" : (chk.reason || "DROP (A)");
+    drawPropText(dropLbl, 55, 125, chk.ok ? "#f8f8f0" : "#e8ece8", "center");
+
+    // BACK button (x=107..153, y=118..137)
+    const backEn = !d.exiting;
+    ctx.fillStyle = backEn ? "#281018" : "#58605c";
+    ctx.fillRect(107, 118, 46, 19);
+    ctx.fillStyle = backEn ? "#8c2838" : "#9aa49e";
+    ctx.fillRect(108, 119, 44, 17);
+    ctx.fillStyle = backEn ? "#b84858" : "#b8c0bc";
+    ctx.fillRect(108, 119, 44, 2);
+    drawPropText(backEn ? "BACK (B)" : "WAIT...", 130, 125, backEn ? "#f8f8f0" : "#e8ece8", "center");
+
+    // Exit menu modal (CHANGE BET / LEAVE)
+    if (d.menuOpen) {
+      drawBox(24, 38, 112, 54, "#f8f8f0", "#181820", "#8890a0");
+      drawPropText("PLINKO", 80, 43, "#284898", "center");
+      const opts = ["CHANGE BET", "LEAVE"];
+      for (let i = 0; i < 2; i++) {
+        const oy = 55 + i * 14;
+        if (d.menuCursor === i) {
+          ctx.fillStyle = "#cce4c8";
+          ctx.fillRect(29, oy - 2, 102, 12);
+          drawMicroText("\u25B6", 33, oy + 1, "#141418");
+        }
+        drawPropText(opts[i], 80, oy, "#141418", "center");
+      }
+      drawMicroText("A: SELECT   B: RESUME", 80, 83, "#505868", "center");
+    }
   } else {
     drawBetFooter();
   }
