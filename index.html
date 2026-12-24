@@ -189,6 +189,17 @@ const START_MINUTE = 420; // 7:00 AM
 // ============================================================================
 const PATCH_NOTES = [
   {
+    version: "1.4",
+    title: "POLISH PASS",
+    notes: [
+      "The town got a facelift: grander casino with a cascading-light marquee, a proper one-door house, and a real gas station.",
+      "Interiors rebuilt: home, casino floors, and the store.",
+      "Music for every location, plus casino ambience.",
+      "Weather: clear, cloudy, rain, and storms.",
+      "Townspeople now live their lives on daily routines."
+    ]
+  },
+  {
     version: "1.3",
     title: "TOWN EVENTS + NEW GAMES",
     notes: [
@@ -237,25 +248,25 @@ const FLOORS = {
   1: {
     name: "PUBLIC", price: 0, minBet: 1, maxBet: 500,
     games: ["slots", "blackjack", "plinko", "roulette"],
-    carpetA: "#1e6e48", carpetB: "#185b3b", wall: "#d4c8a8", wallTop: "#6e4e2e",
-    trim: "#c8a038", accent: "#e8d068", npcCoat: "#28784c", bgm: "casino1"
+    carpetA: "#5c1c2a", carpetB: "#5c1c2a", runner: "#a8202c", wall: "#efe4c8", wallTop: "#4a2e1a",
+    trim: "#e0b848", accent: "#ffe478", npcCoat: "#28784c", bgm: "casino1"
   },
   2: {
     name: "PREMIUM", price: 5000, minBet: 100, maxBet: 10000,
     games: ["slots", "blackjack", "plinko", "roulette", "mines", "craps", "bigsix"],
-    carpetA: "#7a2030", carpetB: "#641826", wall: "#e2d4b0", wallTop: "#4e2228",
-    trim: "#e0b848", accent: "#f8dc78", npcCoat: "#982838", bgm: "casino2"
+    carpetA: "#4a1c3c", carpetB: "#4a1c3c", runner: "#8c2238", wall: "#e6dac0", wallTop: "#381c2e",
+    trim: "#e0b848", accent: "#ffe080", npcCoat: "#982838", bgm: "casino2"
   },
   3: {
     name: "VIP", price: 100000, minBet: 1000, maxBet: 250000,
     games: ["slots", "blackjack", "plinko", "roulette", "mines", "craps", "bigsix", "poker", "rocket", "baccarat"],
-    carpetA: "#223468", carpetB: "#1a2854", wall: "#cfd6e8", wallTop: "#1a223c",
-    trim: "#c8d0e0", accent: "#f8d858", npcCoat: "#263a78", bgm: "casino3"
+    carpetA: "#1a2848", carpetB: "#1a2848", runner: "#7e2234", wall: "#d4dceb", wallTop: "#141d34",
+    trim: "#d8d0b8", accent: "#ffe068", npcCoat: "#263a78", bgm: "casino3"
   },
   4: {
     name: "PENTHOUSE", price: 1000000, minBet: 25000, maxBet: 2000000,
     games: ["slots", "blackjack", "plinko", "roulette", "mines", "craps", "bigsix", "poker", "rocket", "baccarat"],
-    carpetA: "#4a1c38", carpetB: "#3a142c", wall: "#f4ecd4", wallTop: "#241828",
+    carpetA: "#1e1a24", carpetB: "#1e1a24", runner: "#8e1e2e", wall: "#f2ead4", wallTop: "#18121c",
     trim: "#f0c850", accent: "#fff4b8", npcCoat: "#f4ece0", bgm: "casino4"
   }
 };
@@ -500,6 +511,7 @@ function createDefaultState() {
       blueLightGlasses: false
     },
     graveShiftBoughtToday: 0,
+    shopBoughtToday: {},
     pendingLoans: [],
     billy: {
       met: false,
@@ -513,6 +525,7 @@ function createDefaultState() {
     cutsceneDone: false,
     patienceHalf: 0,
     settings: { muted: false, reduceFlash: false },
+    weather: "clear",
     lastSeenPatchVersion: null,
     winResult: null // null | "win" | "lose"
   };
@@ -704,11 +717,16 @@ function loadGame() {
     state.inventory = Object.assign(def.inventory, d.inventory || {});
     state.equipment = Object.assign(def.equipment, d.equipment || {});
     if (typeof state.graveShiftBoughtToday !== "number") state.graveShiftBoughtToday = 0;
+    state.shopBoughtToday = (d.shopBoughtToday && typeof d.shopBoughtToday === "object") ? Object.assign({}, d.shopBoughtToday) : {};
+    if (state.graveShiftBoughtToday >= 1 && !state.shopBoughtToday.graveShift) {
+      state.shopBoughtToday.graveShift = true;
+    }
     state.pendingLoans = Array.isArray(d.pendingLoans) ? d.pendingLoans : [];
     state.billy = Object.assign(def.billy, d.billy || {});
     state.stats = Object.assign(def.stats, d.stats || {});
     state.player = Object.assign(def.player, d.player || {});
     state.settings = Object.assign(def.settings, d.settings || {});
+    state.weather = ["clear", "cloudy", "rain", "storm"].includes(d.weather) ? d.weather : "clear";
     if (!Array.isArray(state.rocketHistory)) state.rocketHistory = def.rocketHistory;
     // Sync last-seen patch version with standalone localStorage key
     try {
@@ -1075,8 +1093,22 @@ function triggerShake(mag, dur) {
 // ============================================================================
 // 4. WEBAUDIO CHIPTUNE SFX & BACKGROUND MUSIC ENGINE
 // ============================================================================
-let audioCtx = null, masterGain = null, noiseBuf = null;
-let bgmName = null, bgmStep = 0, bgmTimer = 0;
+let audioCtx = null, masterGain = null, bgmGain = null, ambGain = null, noiseBuf = null;
+let bgmName = null, bgmWant = null, bgmFade = 1, bgmStep = 0, bgmTimer = 0;
+let ambChipTimer = 1.4, ambSlotTimer = 5.5, ambCoinTimer = 9.0, ambMurmurTimer = 0;
+let weatherThunderTimer = 7.0, lightningTimer = 0;
+let rainDrops = [];
+for (let i = 0; i < 42; i++) {
+  rainDrops.push({ x: (i * 37) % W, y: (i * 23) % H, len: 5 + (i % 4), spd: 115 + (i % 5) * 18 });
+}
+
+function rollWeather() {
+  const r = Math.random();
+  if (r < 0.60) return "clear";
+  if (r < 0.80) return "cloudy";
+  if (r < 0.95) return "rain";
+  return "storm";
+}
 
 function unlockAudio() {
   if (audioCtx) {
@@ -1090,7 +1122,13 @@ function unlockAudio() {
     masterGain = audioCtx.createGain();
     masterGain.gain.value = state.settings.muted ? 0 : 0.16;
     masterGain.connect(audioCtx.destination);
-    const len = Math.floor(audioCtx.sampleRate * 0.25);
+    bgmGain = audioCtx.createGain();
+    bgmGain.gain.value = 1;
+    bgmGain.connect(masterGain);
+    ambGain = audioCtx.createGain();
+    ambGain.gain.value = 0;
+    ambGain.connect(masterGain);
+    const len = Math.floor(audioCtx.sampleRate * 0.5);
     noiseBuf = audioCtx.createBuffer(1, len, audioCtx.sampleRate);
     const d = noiseBuf.getChannelData(0);
     for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
@@ -1104,7 +1142,7 @@ function noteHz(n) {
   if (n <= 0) return 0;
   return 440 * Math.pow(2, (n - 69) / 12);
 }
-function tone(freq, dur, type, vol, slideTo, delay) {
+function tone(freq, dur, type, vol, slideTo, delay, dest) {
   if (!audioCtx || state.settings.muted || !freq) return;
   try {
     const t0 = audioCtx.currentTime + (delay || 0);
@@ -1116,22 +1154,24 @@ function tone(freq, dur, type, vol, slideTo, delay) {
     g.gain.setValueAtTime(0.0001, t0);
     g.gain.linearRampToValueAtTime(vol || 0.2, t0 + 0.006);
     g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
-    osc.connect(g); g.connect(masterGain);
+    osc.connect(g); g.connect(dest || masterGain);
     osc.start(t0); osc.stop(t0 + dur + 0.02);
   } catch (e) {}
 }
-function noise(dur, vol, delay) {
+function noise(dur, vol, delay, freq, q, dest) {
   if (!audioCtx || !noiseBuf || state.settings.muted) return;
   try {
     const t0 = audioCtx.currentTime + (delay || 0);
     const src = audioCtx.createBufferSource();
     src.buffer = noiseBuf;
     const f = audioCtx.createBiquadFilter();
-    f.type = "bandpass"; f.frequency.value = 1800; f.Q.value = 0.7;
+    f.type = freq && freq < 500 ? "lowpass" : "bandpass";
+    f.frequency.value = freq || 1800;
+    f.Q.value = q || 0.7;
     const g = audioCtx.createGain();
-    g.gain.setValueAtTime(vol || 0.14, t0);
+    g.gain.setValueAtTime(Math.max(0.0001, vol || 0.14), t0);
     g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
-    src.connect(f); f.connect(g); g.connect(masterGain);
+    src.connect(f); f.connect(g); g.connect(dest || masterGain);
     src.start(t0); src.stop(t0 + dur + 0.02);
   } catch (e) {}
 }
@@ -1160,30 +1200,90 @@ function sfx(id, arg) {
     case "sleep":    [523,440,392,330].forEach((f,i)=>tone(f,0.22,"triangle",0.16,0,i*0.16)); break;
     case "passOut":  [330,277,220,147].forEach((f,i)=>tone(f,0.2,"sawtooth",0.14,f*0.8,i*0.15)); break;
     case "rocket":   tone(200 + (arg || 0) * 30, 0.05, "triangle", 0.06); break;
+    case "thunder":  noise(0.48, 0.22, 0, 140, 0.5); noise(0.38, 0.14, 0.22, 95, 0.6); tone(62, 0.45, "triangle", 0.12, 36); break;
   }
 }
 
-// Gentle GBC 2-channel chiptune loops (MIDI note numbers, 0 = rest)
+// GBC-style chiptune loops per location (town day/night share melody; higher casino floors add layers)
 const BGM = {
-  title:   { tempo: 0.26, lead: [67,0,70,74,72,0,70,67,65,0,67,70,69,0,65,62], bass: [43,0,43,0,48,0,48,0,46,0,46,0,41,0,43,0] },
-  town:    { tempo: 0.22, lead: [60,64,67,72,71,69,67,0,65,69,72,69,67,64,62,0], bass: [48,0,55,0,52,0,55,0,53,0,57,0,55,0,43,0] },
-  home:    { tempo: 0.28, lead: [64,0,67,69,71,0,67,0,65,0,64,62,64,0,0,0], bass: [48,0,55,0,52,0,55,0,53,0,55,0,48,0,55,0] },
-  gas:     { tempo: 0.20, lead: [67,71,74,71,72,74,76,0,74,72,71,67,69,0,67,0], bass: [43,43,50,43,48,48,55,48,50,50,55,50,45,45,50,43] },
-  casino1: { tempo: 0.19, lead: [64,67,70,69,67,64,62,64,67,72,71,69,67,65,64,0], bass: [48,55,48,55,46,53,46,53,45,52,45,52,43,50,43,55] },
-  casino2: { tempo: 0.18, lead: [69,72,76,74,72,71,69,72,76,79,77,76,74,71,69,0], bass: [45,52,48,52,41,48,43,50,45,52,48,52,40,47,45,0] },
-  casino3: { tempo: 0.17, lead: [71,74,78,76,74,73,71,70,71,74,79,78,76,74,71,0], bass: [47,54,47,54,45,52,46,53,47,54,43,50,42,49,47,54] },
-  casino4: { tempo: 0.17, lead: [72,76,79,84,83,79,76,74,72,75,79,82,81,79,76,0], bass: [48,55,60,55,43,50,55,50,46,53,58,53,41,48,55,0] }
+  title:      { tempo: 0.26, wave: "square",   leadVol: 0.05,  lead: [67,0,70,74,72,0,70,67,65,0,67,70,69,0,65,62], bass: [43,0,43,0,48,0,48,0,46,0,46,0,41,0,43,0] },
+  town_day:   { tempo: 0.22, wave: "square",   leadVol: 0.052, lead: [60,64,67,72,71,69,67,0,65,69,72,69,67,64,62,0], bass: [48,0,55,0,52,0,55,0,53,0,57,0,55,0,43,0] },
+  town_night: { tempo: 0.34, wave: "triangle", leadVol: 0.048, lead: [60,64,67,72,71,69,67,0,65,69,72,69,67,64,62,0], bass: [48,0,0,55,52,0,0,55,53,0,0,57,55,0,0,43] },
+  home:       { tempo: 0.30, wave: "triangle", leadVol: 0.052, lead: [64,0,0,67,69,0,67,0,65,0,0,64,62,0,64,0], bass: [48,0,0,0,52,0,0,0,53,0,0,0,48,0,55,0] },
+  gas:        { tempo: 0.19, wave: "square",   leadVol: 0.05,  lead: [67,71,74,71,72,74,76,0,74,72,71,67,69,0,67,0], bass: [43,43,50,43,48,48,55,48,50,50,55,50,45,45,50,43], hat: true },
+  casino1:    { tempo: 0.19, wave: "square",   leadVol: 0.052, lead: [64,67,70,69,67,64,62,64,67,72,71,69,67,65,64,0], bass: [48,55,48,55,46,53,46,53,45,52,45,52,43,50,43,55] },
+  casino2:    { tempo: 0.18, wave: "square",   leadVol: 0.058, lead: [69,72,76,74,72,71,69,72,76,79,77,76,74,71,69,0], bass: [45,52,48,52,41,48,43,50,45,52,48,52,40,47,45,0], chord: [57,60,64,60,53,57,60,57,57,60,64,60,52,55,57,0] },
+  casino3:    { tempo: 0.17, wave: "square",   leadVol: 0.064, lead: [71,74,78,76,74,73,71,70,71,74,79,78,76,74,71,0], bass: [47,54,47,54,45,52,46,53,47,54,43,50,42,49,47,54], chord: [59,62,66,62,57,61,64,61,59,62,66,62,55,59,59,0], hat: true },
+  casino4:    { tempo: 0.17, wave: "square",   leadVol: 0.068, lead: [72,76,79,84,83,79,76,74,72,75,79,82,81,79,76,0], bass: [48,55,60,55,43,50,55,50,46,53,58,53,41,48,55,0], chord: [60,64,67,72,55,59,62,67,58,62,65,70,53,57,60,0], hat: true, shimmer: true }
 };
-function updateBgm(dt) {
-  let want = "town";
-  if (scene === "title" || scene === "ending") want = "title";
-  else if (state.player.map === "home") want = "home";
-  else if (state.player.map === "gas") want = "gas";
-  else if (state.player.map.startsWith("casino")) {
+
+function getDesiredBgm() {
+  if (scene === "title" || scene === "ending") return "title";
+  if (state.player.map === "home") return "home";
+  if (state.player.map === "gas") return "gas";
+  if (state.player.map.startsWith("casino")) {
     const fl = Number(state.player.map.slice(6)) || 1;
-    want = FLOORS[fl].bgm;
+    return FLOORS[fl].bgm;
   }
-  if (want !== bgmName) { bgmName = want; bgmStep = 0; bgmTimer = 0.05; }
+  const per = getTimePeriod(state.minute);
+  return (per === "evening" || per === "night") ? "town_night" : "town_day";
+}
+
+function updateCasinoAmbience(dt, inCasino) {
+  if (!ambGain || !audioCtx || state.settings.muted || audioCtx.state !== "running") return;
+  const target = inCasino ? 0.22 : 0;
+  ambGain.gain.value += (target - ambGain.gain.value) * Math.min(1, dt * 3.5);
+  if (!inCasino || ambGain.gain.value < 0.02) return;
+  // Soft low crowd murmur pulse
+  ambMurmurTimer -= dt;
+  if (ambMurmurTimer <= 0) {
+    ambMurmurTimer = 0.42;
+    noise(0.45, 0.045, 0, 260, 0.8, ambGain);
+  }
+  // Soft chip clink
+  ambChipTimer -= dt;
+  if (ambChipTimer <= 0) {
+    ambChipTimer = 1.6 + Math.random() * 2.8;
+    tone(2100 + Math.random() * 700, 0.022, "triangle", 0.055, 1600, 0, ambGain);
+    if (Math.random() < 0.5) tone(2350 + Math.random() * 500, 0.018, "triangle", 0.04, 1800, 0.035, ambGain);
+  }
+  // Distant quiet slot jingle
+  ambSlotTimer -= dt;
+  if (ambSlotTimer <= 0) {
+    ambSlotTimer = 5.5 + Math.random() * 6.5;
+    const base = [659, 784, 988][Math.floor(Math.random() * 3)];
+    tone(base, 0.07, "square", 0.022, 0, 0, ambGain);
+    tone(base * 1.25, 0.07, "square", 0.022, 0, 0.08, ambGain);
+    tone(base * 1.5, 0.10, "square", 0.022, 0, 0.16, ambGain);
+  }
+  // Occasional distant coin payout cascade
+  ambCoinTimer -= dt;
+  if (ambCoinTimer <= 0) {
+    ambCoinTimer = 10 + Math.random() * 11;
+    for (let i = 0; i < 4; i++) {
+      tone(1560 + (i % 2) * 260 + Math.random() * 120, 0.045, "triangle", 0.032, 0, i * 0.055, ambGain);
+    }
+  }
+}
+
+function updateBgm(dt) {
+  const want = getDesiredBgm();
+  if (want !== bgmWant) bgmWant = want;
+  // Smooth crossfade out -> switch -> fade in
+  if (bgmName !== bgmWant) {
+    if (bgmName === null) {
+      bgmName = bgmWant; bgmStep = 0; bgmTimer = 0.05; bgmFade = 0;
+    } else {
+      bgmFade = Math.max(0, bgmFade - dt * 3.0);
+      if (bgmFade <= 0.01) { bgmName = bgmWant; bgmStep = 0; bgmTimer = 0.05; }
+    }
+  } else {
+    bgmFade = Math.min(1, bgmFade + dt * 2.4);
+  }
+  if (bgmGain) bgmGain.gain.value = bgmFade;
+  const inCasino = state.player.map.startsWith("casino") && scene !== "title" && scene !== "ending";
+  updateCasinoAmbience(dt, inCasino);
+
   if (!audioCtx || state.settings.muted || audioCtx.state !== "running") return;
   const track = BGM[bgmName];
   if (!track) return;
@@ -1193,10 +1293,12 @@ function updateBgm(dt) {
     const i = bgmStep % track.lead.length;
     const l = track.lead[i];
     const b = track.bass[i];
-    const leadVol = (bgmName === "casino4" || bgmName === "casino3") ? 0.07 : 0.055;
-    if (l) tone(noteHz(l), track.tempo * 0.8, "square", leadVol);
-    if (b) tone(noteHz(b), track.tempo * 0.9, "triangle", 0.08);
-    if (bgmName === "casino4" && i % 2 === 0 && l) tone(noteHz(l + 12), track.tempo * 0.4, "triangle", 0.03);
+    const ch = track.chord ? track.chord[i] : 0;
+    if (l) tone(noteHz(l), track.tempo * 0.78, track.wave || "square", track.leadVol || 0.055, 0, 0, bgmGain);
+    if (b) tone(noteHz(b), track.tempo * 0.88, "triangle", bgmName === "town_night" ? 0.05 : 0.075, 0, 0, bgmGain);
+    if (ch) tone(noteHz(ch), track.tempo * 0.5, "triangle", 0.028, 0, 0, bgmGain);
+    if (track.hat && i % 2 === 1) noise(0.025, 0.028, 0, 5200, 1.2, bgmGain);
+    if (track.shimmer && i % 2 === 0 && l) tone(noteHz(l + 12), track.tempo * 0.36, "triangle", 0.026, 0, 0, bgmGain);
     bgmStep++;
   }
 }
@@ -1513,385 +1615,799 @@ function getTimePeriod(min) {
 }
 function applyDayNightTint(isIndoor, isPenthouse) {
   const p = getTimePeriod(state.minute);
+  const w = state.weather || "clear";
   if (p === "morning") {
     ctx.fillStyle = isIndoor ? "rgba(255,215,175,0.06)" : "rgba(255,200,150,0.12)";
     ctx.fillRect(0, 0, W, H);
   } else if (p === "evening") {
-    ctx.fillStyle = isIndoor ? "rgba(220,110,40,0.09)" : "rgba(230,110,30,0.24)";
+    ctx.fillStyle = isIndoor ? "rgba(220,110,40,0.09)" : "rgba(225,105,36,0.24)";
     ctx.fillRect(0, 0, W, H);
   } else if (p === "night") {
-    ctx.fillStyle = isIndoor ? (isPenthouse ? "rgba(25,35,90,0.16)" : "rgba(20,30,78,0.14)") : "rgba(12,24,78,0.44)";
+    ctx.fillStyle = isIndoor ? (isPenthouse ? "rgba(25,35,90,0.14)" : "rgba(20,30,78,0.13)") : "rgba(12,24,78,0.44)";
     ctx.fillRect(0, 0, W, H);
+  }
+  if (!isIndoor) {
+    if (w === "cloudy") {
+      ctx.fillStyle = "rgba(70,82,102,0.16)";
+      ctx.fillRect(0, 0, W, H);
+    } else if (w === "rain") {
+      ctx.fillStyle = "rgba(32,48,78,0.24)";
+      ctx.fillRect(0, 0, W, H);
+    } else if (w === "storm") {
+      ctx.fillStyle = "rgba(18,24,48,0.34)";
+      ctx.fillRect(0, 0, W, H);
+    }
   }
 }
 
-// Draw 16x16 world tile
-function drawTile(code, sx, sy, mapId) {
+function isGrassLike(t) { return t === "." || t === "f" || t === "T" || t === "n" || t === "L"; }
+function isPathLike(t) { return t === ","; }
+function isWaterTile(t) { return t === "w"; }
+function drawShadowStrip(sx, sy, w, h, alpha) {
+  ctx.fillStyle = "rgba(12,10,20," + (alpha || 0.28) + ")";
+  ctx.fillRect(sx, sy, w, h);
+}
+
+// Draw 16x16 world tile (with optional map grid coords col/row for deterministic variation & auto-edges)
+function drawTile(code, sx, sy, mapId, col, row) {
+  const c = col === undefined ? 0 : col;
+  const r = row === undefined ? 0 : row;
+  const hsh = (c * 37 + r * 17 + c * r * 3) & 7;
   const isFloor = mapId.startsWith("casino");
-  const fl = isFloor ? FLOORS[Number(mapId.slice(6)) || 1] : null;
+  const flNum = isFloor ? (Number(mapId.slice(6)) || 1) : 0;
+  const fl = isFloor ? FLOORS[flNum] : null;
   const period = getTimePeriod(state.minute);
   const pulse = Math.floor(globalTime * 4) % 2;
+  const wth = state.weather || "clear";
+  const wet = wth === "rain" || wth === "storm";
+  const duskOrNight = period === "night" || period === "evening";
+  const isLit = duskOrNight || wet;
+  const steady = !!(state.settings && state.settings.reduceFlash);
+  const bulbPhase = steady ? 0 : Math.floor(globalTime * 6) % 3;
 
   switch (code) {
     // --- TOWN ---
-    case ".": // Grass
-      ctx.fillStyle = "#58a848"; ctx.fillRect(sx, sy, 16, 16);
-      ctx.fillStyle = "#489038";
-      ctx.fillRect(sx + 2, sy + 4, 2, 1); ctx.fillRect(sx + 10, sy + 11, 2, 1);
-      ctx.fillRect(sx + 6, sy + 14, 1, 2);
-      ctx.fillStyle = "#70c058";
-      ctx.fillRect(sx + 11, sy + 3, 1, 2); ctx.fillRect(sx + 3, sy + 10, 1, 2);
+    case ".": { // Single flat consistent green grass (no checkerboard or tile grid)
+      ctx.fillStyle = "#489050";
+      ctx.fillRect(sx, sy, 16, 16);
+      // Sparse delicate tufts only
+      if (hsh === 1) {
+        ctx.fillStyle = "#3a7a42";
+        ctx.fillRect(sx + 5, sy + 11, 1, 2);
+        ctx.fillRect(sx + 7, sy + 10, 1, 3);
+      } else if (hsh === 5) {
+        ctx.fillStyle = "#5aa85e";
+        ctx.fillRect(sx + 10, sy + 5, 1, 2);
+        ctx.fillRect(sx + 12, sy + 6, 1, 1);
+      }
       break;
-    case "f": // Flower grass
-      drawTile(".", sx, sy, mapId);
-      const sw = pulse;
-      ctx.fillStyle = "#f8d840"; ctx.fillRect(sx + 3 + sw, sy + 4, 3, 3);
-      ctx.fillStyle = "#e85060"; ctx.fillRect(sx + 10 - sw, sy + 9, 3, 3);
-      ctx.fillStyle = "#ffffff"; ctx.fillRect(sx + 4 + sw, sy + 5, 1, 1); ctx.fillRect(sx + 11 - sw, sy + 10, 1, 1);
+    }
+    case "f": { // Flower grass on flat green base
+      ctx.fillStyle = "#489050";
+      ctx.fillRect(sx, sy, 16, 16);
+      const sw = steady ? 0 : (Math.floor(globalTime * 1.5 + c) % 2);
+      ctx.fillStyle = (hsh & 1) ? "#f8d848" : "#f888b0";
+      ctx.fillRect(sx + 3 + sw, sy + 4, 3, 3);
+      ctx.fillStyle = (hsh & 2) ? "#e84858" : "#f8f0f0";
+      ctx.fillRect(sx + 10 - sw, sy + 9, 3, 3);
+      ctx.fillStyle = "#fff8c0";
+      ctx.fillRect(sx + 4 + sw, sy + 5, 1, 1);
+      ctx.fillRect(sx + 11 - sw, sy + 10, 1, 1);
       break;
-    case ",": // Brick road / path
-      ctx.fillStyle = "#c8b080"; ctx.fillRect(sx, sy, 16, 16);
-      ctx.fillStyle = "#a89060";
+    }
+    case ",": { // Brick/cobble path with worn grass edges (or gas concrete forecourt slab)
+      if (mapId === "town" && r >= 9 && r <= 9 && c >= 11 && c <= 16) {
+        // Gas station concrete forecourt slab
+        ctx.fillStyle = "#7c7e88"; ctx.fillRect(sx, sy, 16, 16);
+        ctx.fillStyle = "#686a74";
+        ctx.fillRect(sx, sy + 15, 16, 1); ctx.fillRect(sx + 15, sy, 1, 16);
+        ctx.fillStyle = "#9496a0";
+        if ((c + r) & 1) ctx.fillRect(sx + 2, sy + 3, 2, 1);
+        // Painted white parking lines
+        if (c === 13 || c === 14) {
+          ctx.fillStyle = "#d8dce4";
+          ctx.fillRect(sx + (c === 13 ? 13 : 2), sy + 2, 2, 12);
+        }
+        break;
+      }
+      ctx.fillStyle = "#c49c6e"; ctx.fillRect(sx, sy, 16, 16);
+      ctx.fillStyle = "#a07a50";
       ctx.fillRect(sx, sy + 7, 16, 1); ctx.fillRect(sx, sy + 15, 16, 1);
-      ctx.fillRect(sx + 7, sy, 1, 8); ctx.fillRect(sx + 15, sy + 8, 1, 8);
-      ctx.fillStyle = "#e0cca0";
-      ctx.fillRect(sx + 1, sy + 1, 5, 1); ctx.fillRect(sx + 9, sy + 9, 5, 1);
+      ctx.fillRect(sx + ((r & 1) ? 4 : 8), sy, 1, 8);
+      ctx.fillRect(sx + ((r & 1) ? 12 : 2), sy + 8, 1, 8);
+      ctx.fillStyle = "#d8b888";
+      ctx.fillRect(sx + 1, sy + 1, 5, 1); ctx.fillRect(sx + 9, sy + 9, 4, 1);
+      // Worn edges against neighboring grass
+      if (mapId === "town") {
+        const up = getTileAt(mapId, c, r - 1);
+        const dn = getTileAt(mapId, c, r + 1);
+        const lt = getTileAt(mapId, c - 1, r);
+        const rt = getTileAt(mapId, c + 1, r);
+        ctx.fillStyle = "#489050";
+        if (isGrassLike(up)) { ctx.fillRect(sx, sy, 16, 1); ctx.fillRect(sx + 2, sy + 1, 3, 1); ctx.fillRect(sx + 10, sy + 1, 2, 1); }
+        if (isGrassLike(dn)) { ctx.fillRect(sx, sy + 15, 16, 1); ctx.fillRect(sx + 4, sy + 14, 3, 1); ctx.fillRect(sx + 12, sy + 14, 2, 1); }
+        if (isGrassLike(lt)) { ctx.fillRect(sx, sy, 1, 16); ctx.fillRect(sx + 1, sy + 3, 1, 3); ctx.fillRect(sx + 1, sy + 11, 1, 2); }
+        if (isGrassLike(rt)) { ctx.fillRect(sx + 15, sy, 1, 16); ctx.fillRect(sx + 14, sy + 5, 1, 3); ctx.fillRect(sx + 14, sy + 12, 1, 2); }
+      }
+      // Wet puddle sparkle during rain/storm
+      if (wet && hsh === 2) {
+        ctx.fillStyle = "#5a7898"; ctx.fillRect(sx + 4, sy + 9, 6, 3);
+        ctx.fillStyle = pulse ? "#b8e0f8" : "#80b0d8"; ctx.fillRect(sx + 5 + pulse, sy + 10, 2, 1);
+      }
       break;
-    case "p": // Plaza cobblestone (outside casino)
-      ctx.fillStyle = "#b8b0a8"; ctx.fillRect(sx, sy, 16, 16);
-      ctx.fillStyle = "#908880";
+    }
+    case "p": { // Plaza cobblestone (outside grand casino)
+      ctx.fillStyle = "#9896a4"; ctx.fillRect(sx, sy, 16, 16);
+      ctx.fillStyle = "#767484";
       ctx.fillRect(sx, sy, 16, 1); ctx.fillRect(sx, sy + 8, 16, 1);
-      ctx.fillRect(sx, sy, 1, 8); ctx.fillRect(sx + 8, sy + 8, 1, 8);
-      ctx.fillStyle = "#d4ccc4";
-      ctx.fillRect(sx + 2, sy + 2, 12, 1);
+      ctx.fillRect(sx + (r & 1 ? 8 : 0), sy, 1, 8);
+      ctx.fillRect(sx + (r & 1 ? 0 : 8), sy + 8, 1, 8);
+      ctx.fillStyle = "#b4b0be";
+      ctx.fillRect(sx + 1, sy + 1, 6, 1); ctx.fillRect(sx + 9, sy + 9, 5, 1);
+      if (hsh === 0) { ctx.fillStyle = "#888496"; ctx.fillRect(sx + 3, sy + 3, 3, 3); }
+      // Border trim along outer edge of plaza
+      if (mapId === "town") {
+        if (isGrassLike(getTileAt(mapId, c, r + 1))) { ctx.fillStyle = "#625e6c"; ctx.fillRect(sx, sy + 14, 16, 2); }
+        if (isGrassLike(getTileAt(mapId, c - 1, r))) { ctx.fillStyle = "#625e6c"; ctx.fillRect(sx, sy, 1, 16); }
+        if (isGrassLike(getTileAt(mapId, c + 1, r))) { ctx.fillStyle = "#625e6c"; ctx.fillRect(sx + 15, sy, 1, 16); }
+      }
+      if (wet && (hsh === 3 || hsh === 6)) {
+        ctx.fillStyle = "#5c6888"; ctx.fillRect(sx + 3, sy + 4, 7, 3);
+        ctx.fillStyle = pulse ? "#ffe898" : "#9ec8f0"; ctx.fillRect(sx + 5, sy + 5, 2, 1);
+      }
       break;
-    case "T": // Lush GBC Tree
-      drawTile(".", sx, sy, mapId);
-      ctx.fillStyle = "#684424"; ctx.fillRect(sx + 6, sy + 10, 4, 6);
-      ctx.fillStyle = "#184820"; ctx.fillRect(sx + 2, sy + 1, 12, 10); ctx.fillRect(sx + 1, sy + 3, 14, 7);
-      ctx.fillStyle = "#287830"; ctx.fillRect(sx + 2, sy + 2, 12, 8); ctx.fillRect(sx + 3, sy + 1, 10, 1);
-      ctx.fillStyle = "#48a848"; ctx.fillRect(sx + 3, sy + 2, 5, 3); ctx.fillRect(sx + 9, sy + 3, 3, 2);
+    }
+    case "T": { // 3 GBC Tree variations with contact shadow
+      drawTile(".", sx, sy, mapId, c, r);
+      drawShadowStrip(sx + 2, sy + 12, 12, 4, 0.30);
+      const variant = (c * 3 + r * 5) % 3;
+      if (variant === 0) {
+        // Lush round oak
+        ctx.fillStyle = "#5e3c20"; ctx.fillRect(sx + 6, sy + 10, 4, 5);
+        ctx.fillStyle = "#1c4a26"; ctx.fillRect(sx + 2, sy + 1, 12, 10); ctx.fillRect(sx + 1, sy + 3, 14, 7);
+        ctx.fillStyle = "#2d7438"; ctx.fillRect(sx + 2, sy + 2, 12, 8); ctx.fillRect(sx + 3, sy + 1, 10, 1);
+        ctx.fillStyle = "#4fa44e"; ctx.fillRect(sx + 3, sy + 2, 5, 3); ctx.fillRect(sx + 9, sy + 3, 3, 2);
+      } else if (variant === 1) {
+        // Layered pine / evergreen (like concept art backdrop!)
+        ctx.fillStyle = "#4e3018"; ctx.fillRect(sx + 6, sy + 12, 4, 3);
+        ctx.fillStyle = "#183e2a";
+        ctx.fillRect(sx + 2, sy + 8, 12, 4); ctx.fillRect(sx + 3, sy + 5, 10, 4); ctx.fillRect(sx + 5, sy + 1, 6, 4);
+        ctx.fillStyle = "#286442";
+        ctx.fillRect(sx + 3, sy + 8, 10, 3); ctx.fillRect(sx + 4, sy + 5, 8, 3); ctx.fillRect(sx + 6, sy + 2, 4, 3);
+        ctx.fillStyle = "#428e5c";
+        ctx.fillRect(sx + 4, sy + 8, 4, 1); ctx.fillRect(sx + 5, sy + 5, 3, 1); ctx.fillRect(sx + 6, sy + 2, 2, 1);
+      } else {
+        // Darker teal-olive canopy tree with berry/highlight tufts
+        ctx.fillStyle = "#54341c"; ctx.fillRect(sx + 6, sy + 10, 4, 5);
+        ctx.fillStyle = "#1a3c28"; ctx.fillRect(sx + 1, sy + 2, 14, 9);
+        ctx.fillStyle = "#346a3a"; ctx.fillRect(sx + 2, sy + 2, 12, 7); ctx.fillRect(sx + 4, sy + 1, 8, 1);
+        ctx.fillStyle = "#629c52"; ctx.fillRect(sx + 3, sy + 2, 4, 3); ctx.fillRect(sx + 8, sy + 4, 4, 2);
+      }
       break;
-    case "w": // Pond water
-      ctx.fillStyle = "#2878b8"; ctx.fillRect(sx, sy, 16, 16);
-      ctx.fillStyle = "#58b0e8";
-      ctx.fillRect(sx + 2 + pulse * 2, sy + 4, 5, 1);
-      ctx.fillRect(sx + 8 - pulse * 2, sy + 11, 5, 1);
+    }
+    case "w": { // Simple classic Pokemon G/S flat blue water with calm 2-frame ripples
+      ctx.fillStyle = "#3484c8";
+      ctx.fillRect(sx, sy, 16, 16);
+      const up = !isWaterTile(getTileAt(mapId, c, r - 1));
+      const dn = !isWaterTile(getTileAt(mapId, c, r + 1));
+      const lt = !isWaterTile(getTileAt(mapId, c - 1, r));
+      const rt = !isWaterTile(getTileAt(mapId, c + 1, r));
+      // Soft rounded outer shore using sand edge + flat grass corners (no boxy panel frame)
+      ctx.fillStyle = "#c8b482";
+      if (up) ctx.fillRect(sx, sy, 16, 2);
+      if (dn) ctx.fillRect(sx, sy + 14, 16, 2);
+      if (lt) ctx.fillRect(sx, sy, 2, 16);
+      if (rt) ctx.fillRect(sx + 14, sy, 2, 16);
+      ctx.fillStyle = "#489050";
+      if (up && lt) { ctx.fillRect(sx, sy, 4, 2); ctx.fillRect(sx, sy, 2, 4); }
+      if (up && rt) { ctx.fillRect(sx + 12, sy, 4, 2); ctx.fillRect(sx + 14, sy, 2, 4); }
+      if (dn && lt) { ctx.fillRect(sx, sy + 14, 4, 2); ctx.fillRect(sx, sy + 12, 2, 4); }
+      if (dn && rt) { ctx.fillRect(sx + 12, sy + 14, 4, 2); ctx.fillRect(sx + 14, sy + 12, 2, 4); }
+      // Calm 2-frame drifting ripples & subtle sparkles (static if reduceFlash is on)
+      const f2 = steady ? 0 : Math.floor(globalTime * 1.4) % 2;
+      const alt = ((c + r) & 1);
+      ctx.fillStyle = "#9ad4f8";
+      if (f2 === 0) {
+        if (!alt) ctx.fillRect(sx + 3, sy + 6, 4, 1);
+        else ctx.fillRect(sx + 8, sy + 10, 4, 1);
+      } else {
+        if (!alt) ctx.fillRect(sx + 5, sy + 6, 4, 1);
+        else ctx.fillRect(sx + 6, sy + 10, 4, 1);
+      }
+      if (!steady && ((c + r + f2) % 3 === 0)) {
+        ctx.fillStyle = "#eef8ff";
+        ctx.fillRect(sx + (alt ? 10 : 4), sy + (f2 ? 4 : 9), 1, 1);
+      }
       break;
-    case "n": // Picket fence
-      drawTile(".", sx, sy, mapId);
-      ctx.fillStyle = "#705030"; ctx.fillRect(sx, sy + 7, 16, 2); ctx.fillRect(sx, sy + 12, 16, 2);
-      ctx.fillStyle = "#e8e0d0";
+    }
+    case "n": { // White picket fence with contact shadow
+      drawTile(".", sx, sy, mapId, c, r);
+      drawShadowStrip(sx, sy + 13, 16, 2, 0.25);
+      ctx.fillStyle = "#887e70"; ctx.fillRect(sx, sy + 7, 16, 2); ctx.fillRect(sx, sy + 12, 16, 2);
+      ctx.fillStyle = "#f0eae0";
       ctx.fillRect(sx + 2, sy + 4, 3, 11); ctx.fillRect(sx + 7, sy + 4, 3, 11); ctx.fillRect(sx + 12, sy + 4, 3, 11);
-      ctx.fillStyle = "#a89880";
+      ctx.fillStyle = "#c0b4a4";
       ctx.fillRect(sx + 2, sy + 4, 3, 1); ctx.fillRect(sx + 7, sy + 4, 3, 1); ctx.fillRect(sx + 12, sy + 4, 3, 1);
       break;
-    case "L": // Street lamp
-      drawTile(",", sx, sy, mapId);
-      ctx.fillStyle = "#282830"; ctx.fillRect(sx + 7, sy + 4, 2, 11); ctx.fillRect(sx + 5, sy + 13, 6, 2);
-      ctx.fillStyle = (period === "night" || period === "evening") ? "#ffe870" : "#b8c0c8";
+    }
+    case "L": { // Street lamp post on grass with contact shadow & warm globe
+      drawTile(".", sx, sy, mapId, c, r);
+      drawShadowStrip(sx + 4, sy + 13, 8, 3, 0.30);
+      ctx.fillStyle = "#24242c"; ctx.fillRect(sx + 7, sy + 4, 2, 11); ctx.fillRect(sx + 5, sy + 13, 6, 2);
+      ctx.fillStyle = isLit ? "#ffe878" : "#c0c8d0";
       ctx.fillRect(sx + 5, sy + 1, 6, 4);
-      ctx.fillStyle = "#282830"; ctx.fillRect(sx + 4, sy, 8, 1);
+      if (isLit) { ctx.fillStyle = "#fff8c8"; ctx.fillRect(sx + 6, sy + 2, 4, 2); }
+      ctx.fillStyle = "#181820"; ctx.fillRect(sx + 4, sy, 8, 1);
       break;
-    case "s": // Signpost
-      drawTile(".", sx, sy, mapId);
+    }
+    case "s": { // Signpost with contact shadow
+      drawTile(".", sx, sy, mapId, c, r);
+      drawShadowStrip(sx + 4, sy + 13, 8, 3, 0.28);
       ctx.fillStyle = "#583820"; ctx.fillRect(sx + 7, sy + 10, 2, 5);
-      ctx.fillStyle = "#c89048"; ctx.fillRect(sx + 2, sy + 3, 12, 8);
-      ctx.fillStyle = "#583820"; ctx.fillRect(sx + 2, sy + 3, 12, 1); ctx.fillRect(sx + 2, sy + 10, 12, 1);
-      ctx.fillStyle = "#f8f0d8"; ctx.fillRect(sx + 4, sy + 5, 8, 1); ctx.fillRect(sx + 4, sy + 7, 6, 1);
+      ctx.fillStyle = "#e8dfc8"; ctx.fillRect(sx + 2, sy + 3, 12, 8);
+      ctx.fillStyle = "#48301e"; ctx.fillRect(sx + 2, sy + 3, 12, 1); ctx.fillRect(sx + 2, sy + 10, 12, 1);
+      ctx.fillStyle = "#2c2420"; ctx.fillRect(sx + 4, sy + 5, 8, 1); ctx.fillRect(sx + 4, sy + 7, 6, 1);
       break;
+    }
 
-    // House exterior
-    case "r": // House blue roof
-      ctx.fillStyle = "#305898"; ctx.fillRect(sx, sy, 16, 16);
-      ctx.fillStyle = "#204070"; ctx.fillRect(sx, sy + 5, 16, 1); ctx.fillRect(sx, sy + 11, 16, 1);
-      ctx.fillStyle = "#4878c0"; ctx.fillRect(sx + 2, sy + 2, 12, 1); ctx.fillRect(sx + 2, sy + 8, 12, 1);
+    // House exterior (blue shingles gable + eaves + chimney + warm windows + ONE centered door)
+    case "r": {
+      ctx.fillStyle = "#2c5090"; ctx.fillRect(sx, sy, 16, 16);
+      ctx.fillStyle = "#1c3868"; ctx.fillRect(sx, sy + 5, 16, 1); ctx.fillRect(sx, sy + 11, 16, 1);
+      ctx.fillRect(sx, sy + 14, 16, 2); // overhanging eave shadow
+      ctx.fillStyle = "#4874b8";
+      ctx.fillRect(sx + 2, sy + 2, 4, 1); ctx.fillRect(sx + 9, sy + 2, 5, 1);
+      ctx.fillRect(sx + 1, sy + 8, 6, 1); ctx.fillRect(sx + 10, sy + 8, 4, 1);
+      ctx.fillStyle = "#162848"; ctx.fillRect(sx + 5, sy + 1, 1, 4); ctx.fillRect(sx + 11, sy + 6, 1, 5);
+      // Gable peak on center roof tile (3,7)
+      if (mapId === "town" && c === 3) {
+        ctx.fillStyle = "#e8dcc0";
+        ctx.fillRect(sx + 4, sy + 11, 8, 5);
+        ctx.fillRect(sx + 6, sy + 8, 4, 3);
+        ctx.fillStyle = "#203868";
+        ctx.fillRect(sx + 2, sy + 10, 3, 2); ctx.fillRect(sx + 11, sy + 10, 3, 2);
+        ctx.fillRect(sx + 4, sy + 7, 3, 2); ctx.fillRect(sx + 9, sy + 7, 3, 2);
+      }
+      // Brick chimney on right slope (4,7)
+      if (mapId === "town" && c === 4) {
+        ctx.fillStyle = "#6e3830"; ctx.fillRect(sx + 9, sy + 0, 5, 7);
+        ctx.fillStyle = "#985040"; ctx.fillRect(sx + 10, sy + 1, 3, 2);
+        ctx.fillStyle = "#40201c"; ctx.fillRect(sx + 8, sy + 0, 7, 1);
+      }
       break;
-    case "h": // House wall
+    }
+    case "h": { // House cream wall with foundation & warm glowing window
       ctx.fillStyle = "#e8dcc0"; ctx.fillRect(sx, sy, 16, 16);
-      ctx.fillStyle = "#c0b090"; ctx.fillRect(sx, sy + 15, 16, 1); ctx.fillRect(sx, sy, 16, 2);
-      ctx.fillStyle = "#384868"; ctx.fillRect(sx + 4, sy + 5, 8, 7);
-      ctx.fillStyle = (period === "night" || period === "evening") ? "#f8d870" : "#80c8f0";
-      ctx.fillRect(sx + 5, sy + 6, 6, 5);
-      ctx.fillStyle = "#384868"; ctx.fillRect(sx + 7, sy + 6, 2, 5);
+      ctx.fillStyle = "#c0b090"; ctx.fillRect(sx, sy, 16, 2);
+      // Stone foundation + contact shadow
+      ctx.fillStyle = "#8c8478"; ctx.fillRect(sx, sy + 13, 16, 3);
+      ctx.fillStyle = "#686258"; ctx.fillRect(sx, sy + 15, 16, 1);
+      // Window frame & glass (matches interior night/evening/rain glow)
+      ctx.fillStyle = "#403428"; ctx.fillRect(sx + 3, sy + 4, 10, 8);
+      ctx.fillStyle = isLit ? "#f8d468" : (wth === "cloudy" ? "#8ca0b4" : "#80c4ec");
+      ctx.fillRect(sx + 4, sy + 5, 8, 6);
+      ctx.fillStyle = "#f4eee0"; ctx.fillRect(sx + 7, sy + 5, 2, 6);
+      ctx.fillStyle = "#6e5038"; ctx.fillRect(sx + 3, sy + 11, 10, 1);
       break;
-    case "H": // House door
+    }
+    case "H": { // Single centered House front door + porch + steps + warm lantern
       ctx.fillStyle = "#e8dcc0"; ctx.fillRect(sx, sy, 16, 16);
-      ctx.fillStyle = "#784824"; ctx.fillRect(sx + 3, sy + 2, 10, 14);
-      ctx.fillStyle = "#a06434"; ctx.fillRect(sx + 4, sy + 3, 8, 12);
-      ctx.fillStyle = "#f8d850"; ctx.fillRect(sx + 10, sy + 9, 2, 2);
+      ctx.fillStyle = "#c0b090"; ctx.fillRect(sx, sy, 16, 2);
+      ctx.fillStyle = "#8c8478"; ctx.fillRect(sx, sy + 13, 16, 3); // porch step
+      ctx.fillStyle = "#b0a898"; ctx.fillRect(sx + 1, sy + 14, 14, 2);
+      ctx.fillStyle = "#623a1c"; ctx.fillRect(sx + 3, sy + 2, 10, 12);
+      ctx.fillStyle = "#8c562c"; ctx.fillRect(sx + 4, sy + 3, 8, 10);
+      ctx.fillStyle = isLit ? "#ffe070" : "#b8d8e8"; ctx.fillRect(sx + 6, sy + 4, 4, 3);
+      ctx.fillStyle = "#f8d850"; ctx.fillRect(sx + 10, sy + 9, 2, 1);
+      // Warm porch sconce beside door
+      ctx.fillStyle = isLit ? "#ffe878" : "#d0c8b0"; ctx.fillRect(sx + 1, sy + 5, 2, 2);
       break;
+    }
 
-    // Gas Station exterior
-    case "g": // Gas awning red/white stripes
-      ctx.fillStyle = "#d83830"; ctx.fillRect(sx, sy, 16, 16);
-      ctx.fillStyle = "#f8f8f0"; ctx.fillRect(sx + 4, sy, 4, 16); ctx.fillRect(sx + 12, sy, 4, 16);
-      ctx.fillStyle = "#901818"; ctx.fillRect(sx, sy + 13, 16, 3);
+    // Gas Station exterior (white canopy + red stripe + glass storefront + right OPEN door)
+    case "g": {
+      ctx.fillStyle = "#f0f0ea"; ctx.fillRect(sx, sy, 16, 16);
+      ctx.fillStyle = "#c82828"; ctx.fillRect(sx, sy + 1, 16, 3);
+      ctx.fillStyle = "#f8f8f4"; ctx.fillRect(sx, sy + 4, 16, 8); // solid white sign band!
+      ctx.fillStyle = "#c82828"; ctx.fillRect(sx, sy + 12, 16, 2);
+      ctx.fillStyle = "#5a5c64"; ctx.fillRect(sx, sy + 14, 16, 2); // canopy overhang shadow
       break;
-    case "q": // Gas wall
-      ctx.fillStyle = "#d8d8d0"; ctx.fillRect(sx, sy, 16, 16);
-      ctx.fillStyle = "#2880a8"; ctx.fillRect(sx + 2, sy + 4, 12, 8);
-      ctx.fillStyle = (period === "night") ? "#f8f0a0" : "#a8e0f8";
-      ctx.fillRect(sx + 3, sy + 5, 10, 6);
+    }
+    case "q": { // Gas lit storefront glass window
+      ctx.fillStyle = "#d8dce0"; ctx.fillRect(sx, sy, 16, 16);
+      ctx.fillStyle = "#787c86"; ctx.fillRect(sx, sy + 13, 16, 3); // concrete curb
+      ctx.fillStyle = "#303848"; ctx.fillRect(sx + 1, sy + 3, 14, 9);
+      ctx.fillStyle = isLit ? "#f8e48c" : (wth === "cloudy" ? "#98aeb8" : "#8ed0ec");
+      ctx.fillRect(sx + 2, sy + 4, 12, 7);
+      // Interior shelf silhouettes seen through glass
+      ctx.fillStyle = isLit ? "#d09c48" : "#4c8098";
+      ctx.fillRect(sx + 3, sy + 7, 4, 3); ctx.fillRect(sx + 9, sy + 6, 4, 4);
       break;
-    case "G": // Gas door
-      ctx.fillStyle = "#d8d8d0"; ctx.fillRect(sx, sy, 16, 16);
-      ctx.fillStyle = "#203038"; ctx.fillRect(sx + 2, sy + 2, 12, 14);
-      ctx.fillStyle = "#78c8e8"; ctx.fillRect(sx + 3, sy + 3, 4, 12); ctx.fillRect(sx + 9, sy + 3, 4, 12);
+    }
+    case "G": { // Gas right-side glass entrance door + OPEN sign
+      ctx.fillStyle = "#d8dce0"; ctx.fillRect(sx, sy, 16, 16);
+      ctx.fillStyle = "#787c86"; ctx.fillRect(sx, sy + 13, 16, 3);
+      ctx.fillStyle = "#1c3448"; ctx.fillRect(sx + 2, sy + 1, 12, 14);
+      ctx.fillStyle = isLit ? "#bce8ff" : "#78c8e8"; ctx.fillRect(sx + 3, sy + 2, 10, 12);
+      // Tiny OPEN sign badge
+      ctx.fillStyle = "#c82428"; ctx.fillRect(sx + 4, sy + 4, 8, 4);
+      ctx.fillStyle = "#ffffff"; ctx.fillRect(sx + 5, sy + 5, 6, 2);
+      ctx.fillStyle = "#283848"; ctx.fillRect(sx + 11, sy + 9, 1, 3);
       break;
-    case "P": // Fuel pump
-      drawTile(",", sx, sy, mapId);
-      ctx.fillStyle = "#c82828"; ctx.fillRect(sx + 4, sy + 2, 8, 12);
-      ctx.fillStyle = "#f8f8f0"; ctx.fillRect(sx + 5, sy + 4, 6, 4);
-      ctx.fillStyle = "#181820"; ctx.fillRect(sx + 6, sy + 5, 4, 2); ctx.fillRect(sx + 12, sy + 5, 2, 7);
+    }
+    case "P": { // Fuel pump on concrete forecourt slab with contact shadow
+      ctx.fillStyle = "#7c7e88"; ctx.fillRect(sx, sy, 16, 16);
+      drawShadowStrip(sx + 2, sy + 12, 12, 3, 0.34);
+      ctx.fillStyle = "#c42428"; ctx.fillRect(sx + 4, sy + 2, 8, 12);
+      ctx.fillStyle = "#f4f4ee"; ctx.fillRect(sx + 5, sy + 3, 6, 4);
+      ctx.fillStyle = "#181820"; ctx.fillRect(sx + 6, sy + 4, 4, 2);
+      ctx.fillRect(sx + 12, sy + 5, 2, 6);
+      ctx.fillStyle = "#881818"; ctx.fillRect(sx + 3, sy + 12, 10, 2);
       break;
+    }
 
-    // Casino exterior
-    case "k": // Casino gold roof / marquee
-      ctx.fillStyle = "#281c38"; ctx.fillRect(sx, sy, 16, 16);
-      ctx.fillStyle = "#c89830"; ctx.fillRect(sx, sy, 16, 2); ctx.fillRect(sx, sy + 13, 16, 3);
-      ctx.fillStyle = pulse ? "#ffe868" : "#d89020";
-      ctx.fillRect(sx + 2, sy + 6, 3, 3); ctx.fillRect(sx + 11, sy + 6, 3, 3);
-      ctx.fillStyle = pulse ? "#d83848" : "#ffe868";
-      ctx.fillRect(sx + 6, sy + 6, 4, 3);
+    // Casino grand exterior (crimson mansard roof + flanking columns + tall amber windows + red carpet)
+    case "k": {
+      ctx.fillStyle = "#5c1628"; ctx.fillRect(sx, sy, 16, 16);
+      ctx.fillStyle = "#3c0c1a"; ctx.fillRect(sx, sy + 5, 16, 1); ctx.fillRect(sx, sy + 11, 16, 1);
+      ctx.fillStyle = "#e0b040"; ctx.fillRect(sx, sy, 16, 2); ctx.fillRect(sx, sy + 14, 16, 2);
+      // Shingle rib highlight
+      ctx.fillStyle = "#7c2038"; ctx.fillRect(sx + 2, sy + 3, 4, 1); ctx.fillRect(sx + 10, sy + 9, 4, 1);
       break;
-    case "c": // Casino grand wall
-      ctx.fillStyle = "#482038"; ctx.fillRect(sx, sy, 16, 16);
-      ctx.fillStyle = "#f0e4c8"; ctx.fillRect(sx + 2, sy, 3, 16); ctx.fillRect(sx + 11, sy, 3, 16);
-      ctx.fillStyle = "#d8b048"; ctx.fillRect(sx, sy, 16, 2); ctx.fillRect(sx, sy + 14, 16, 2);
+    }
+    case "c": { // Casino grand wall with tall columns & glowing amber arched windows
+      ctx.fillStyle = "#381c30"; ctx.fillRect(sx, sy, 16, 16);
+      ctx.fillStyle = "#ece0c6"; ctx.fillRect(sx + 1, sy, 3, 16); ctx.fillRect(sx + 12, sy, 3, 16);
+      ctx.fillStyle = "#c8b896"; ctx.fillRect(sx + 3, sy, 1, 16); ctx.fillRect(sx + 14, sy, 1, 16);
+      // Tall glowing amber arched window between columns
+      ctx.fillStyle = "#1e121e"; ctx.fillRect(sx + 5, sy + 2, 6, 11);
+      ctx.fillStyle = isLit ? "#ffc858" : "#e8a848"; ctx.fillRect(sx + 6, sy + 3, 4, 9);
+      ctx.fillStyle = "#fff4a8"; ctx.fillRect(sx + 7, sy + 4, 2, 3);
+      ctx.fillStyle = "#e0b448"; ctx.fillRect(sx, sy, 16, 2); ctx.fillRect(sx, sy + 14, 16, 2);
       break;
-    case "C": // Casino entrance door + red carpet
-      ctx.fillStyle = "#b82030"; ctx.fillRect(sx, sy, 16, 16);
-      ctx.fillStyle = "#d8b048"; ctx.fillRect(sx + 1, sy, 2, 16); ctx.fillRect(sx + 13, sy, 2, 16);
-      ctx.fillStyle = "#201824"; ctx.fillRect(sx + 3, sy + 1, 10, 12);
-      ctx.fillStyle = "#f8d868"; ctx.fillRect(sx + 4, sy + 2, 3, 10); ctx.fillRect(sx + 9, sy + 2, 3, 10);
+    }
+    case "C": { // Casino grand gold double doors + steps
+      ctx.fillStyle = "#981a28"; ctx.fillRect(sx, sy, 16, 16);
+      ctx.fillStyle = "#e8c050"; ctx.fillRect(sx, sy, 2, 16); ctx.fillRect(sx + 14, sy, 2, 16);
+      ctx.fillStyle = "#201420"; ctx.fillRect(sx + 2, sy + 1, 12, 12);
+      ctx.fillStyle = "#f8d460"; ctx.fillRect(sx + 3, sy + 2, 4, 10); ctx.fillRect(sx + 9, sy + 2, 4, 10);
+      ctx.fillStyle = "#fff4b8"; ctx.fillRect(sx + 4, sy + 3, 2, 3); ctx.fillRect(sx + 10, sy + 3, 2, 3);
+      ctx.fillStyle = "#c8a040"; ctx.fillRect(sx, sy + 13, 16, 3);
       break;
-    case "R": // Red carpet tile
-      ctx.fillStyle = "#b82030"; ctx.fillRect(sx, sy, 16, 16);
-      ctx.fillStyle = "#d8b048"; ctx.fillRect(sx, sy, 1, 16); ctx.fillRect(sx + 15, sy, 1, 16);
+    }
+    case "R": { // Red carpet runner with patterned gold border
+      ctx.fillStyle = "#a81c2c"; ctx.fillRect(sx, sy, 16, 16);
+      ctx.fillStyle = "#e8c050";
+      ctx.fillRect(sx, sy, 1, 16); ctx.fillRect(sx + 15, sy, 1, 16);
+      ctx.fillStyle = "#c82838";
+      ctx.fillRect(sx + 3, sy + 2, 10, 4); ctx.fillRect(sx + 3, sy + 10, 10, 4);
+      ctx.fillStyle = "#f0c858";
+      ctx.fillRect(sx + 7, sy + 7, 2, 2);
       break;
+    }
 
-    // --- HOUSE INTERIOR ---
-    case "_": // Wood floor
-      ctx.fillStyle = "#c89860"; ctx.fillRect(sx, sy, 16, 16);
-      ctx.fillStyle = "#a87844";
-      ctx.fillRect(sx, sy + 7, 16, 1); ctx.fillRect(sx, sy + 15, 16, 1);
-      ctx.fillRect(sx + 4, sy, 1, 7); ctx.fillRect(sx + 12, sy + 8, 1, 7);
+    // --- HOUSE INTERIOR (wood floorboards, rugs, zones, windows w/ curtains, shadows) ---
+    case "_": { // Warm plank wood floorboards
+      ctx.fillStyle = "#b88852"; ctx.fillRect(sx, sy, 16, 16);
+      ctx.fillStyle = "#986a3a";
+      ctx.fillRect(sx, sy + 5, 16, 1); ctx.fillRect(sx, sy + 10, 16, 1); ctx.fillRect(sx, sy + 15, 16, 1);
+      ctx.fillRect(sx + ((r & 1) ? 4 : 9), sy, 1, 5);
+      ctx.fillRect(sx + ((r & 1) ? 12 : 3), sy + 6, 1, 4);
+      ctx.fillRect(sx + ((r & 1) ? 6 : 11), sy + 11, 1, 4);
+      ctx.fillStyle = "#ca9c64";
+      ctx.fillRect(sx + 1, sy + 2, 5, 1); ctx.fillRect(sx + 8, sy + 7, 4, 1);
       break;
-    case "u": // Cozy rug
-      ctx.fillStyle = "#a83840"; ctx.fillRect(sx, sy, 16, 16);
-      ctx.fillStyle = "#e8c070"; ctx.fillRect(sx + 1, sy + 1, 14, 1); ctx.fillRect(sx + 1, sy + 14, 14, 1);
-      ctx.fillStyle = "#c85058"; ctx.fillRect(sx + 4, sy + 4, 8, 8);
+    }
+    case "=": { // Soft bedroom rug (blue/cream)
+      ctx.fillStyle = "#486898"; ctx.fillRect(sx, sy, 16, 16);
+      ctx.fillStyle = "#344e76"; ctx.fillRect(sx + 1, sy + 1, 14, 14);
+      ctx.fillStyle = "#c8d4e8"; ctx.fillRect(sx + 2, sy + 2, 12, 1); ctx.fillRect(sx + 2, sy + 13, 12, 1);
+      ctx.fillStyle = "#5c80b4"; ctx.fillRect(sx + 5, sy + 5, 6, 6);
       break;
-    case "W": // Home wall
-      ctx.fillStyle = "#e8dec0"; ctx.fillRect(sx, sy, 16, 16);
-      ctx.fillStyle = "#785030"; ctx.fillRect(sx, sy, 16, 4); ctx.fillRect(sx, sy + 14, 16, 2);
-      ctx.fillStyle = "#d4c8a4"; ctx.fillRect(sx + 4, sy + 6, 8, 6);
+    }
+    case ":": { // Kitchen check tile zone
+      ctx.fillStyle = "#d8d0bc"; ctx.fillRect(sx, sy, 16, 16);
+      ctx.fillStyle = "#beb49c"; ctx.fillRect(sx, sy, 8, 8); ctx.fillRect(sx + 8, sy + 8, 8, 8);
       break;
-    case "O": // Window (shows outdoor time!)
-      drawTile("W", sx, sy, mapId);
-      ctx.fillStyle = "#583820"; ctx.fillRect(sx + 2, sy + 4, 12, 9);
-      ctx.fillStyle = period === "night" ? "#182858" : period === "evening" ? "#e88038" : period === "morning" ? "#f8c8a0" : "#78c8f8";
+    }
+    case "u": { // Living room burgundy/gold rug
+      ctx.fillStyle = "#98303c"; ctx.fillRect(sx, sy, 16, 16);
+      ctx.fillStyle = "#e8c068"; ctx.fillRect(sx + 1, sy + 1, 14, 1); ctx.fillRect(sx + 1, sy + 14, 14, 1);
+      ctx.fillStyle = "#b84452"; ctx.fillRect(sx + 4, sy + 4, 8, 8);
+      break;
+    }
+    case "W": { // Home wall with wainscot, clock/picture decor on north wall
+      ctx.fillStyle = "#e8dec2"; ctx.fillRect(sx, sy, 16, 16);
+      ctx.fillStyle = "#6c482c"; ctx.fillRect(sx, sy, 16, 3); ctx.fillRect(sx, sy + 13, 16, 3);
+      ctx.fillStyle = "#c8b896"; ctx.fillRect(sx, sy + 11, 16, 2);
+      if (mapId === "home" && r === 0) {
+        if (c === 4) {
+          // Wall clock centered above living room
+          ctx.fillStyle = "#4c301c"; ctx.fillRect(sx + 4, sy + 4, 8, 7);
+          ctx.fillStyle = "#f8f4e8"; ctx.fillRect(sx + 5, sy + 5, 6, 5);
+          ctx.fillStyle = "#1c1c24"; ctx.fillRect(sx + 8, sy + 6, 1, 2); ctx.fillRect(sx + 8, sy + 7, 2, 1);
+        } else if (c === 1) {
+          // Framed family picture
+          ctx.fillStyle = "#5c3c22"; ctx.fillRect(sx + 3, sy + 4, 10, 7);
+          ctx.fillStyle = "#78a8c8"; ctx.fillRect(sx + 4, sy + 5, 8, 5);
+          ctx.fillStyle = "#488848"; ctx.fillRect(sx + 4, sy + 8, 8, 2);
+        } else if (c === 7) {
+          // Little wall picture
+          ctx.fillStyle = "#5c3c22"; ctx.fillRect(sx + 4, sy + 4, 8, 7);
+          ctx.fillStyle = "#d89860"; ctx.fillRect(sx + 5, sy + 5, 6, 5);
+        }
+      }
+      break;
+    }
+    case "O": { // Interior window with curtains (shows time & weather!)
+      if (isFloor && flNum === 4) {
+        // Panoramic Penthouse north window
+        ctx.fillStyle = fl.wallTop; ctx.fillRect(sx, sy, 16, 16);
+        ctx.fillStyle = period === "night" ? "#141c44" : period === "evening" ? "#d86e30" : (wth === "rain" || wth === "storm" ? "#3a4c68" : "#68b8e8");
+        ctx.fillRect(sx + 1, sy + 3, 14, 11);
+        if (period === "night" && !wet) { ctx.fillStyle = "#fff8b0"; ctx.fillRect(sx + 3, sy + 5, 1, 1); ctx.fillRect(sx + 11, sy + 7, 1, 1); }
+        if (wet) { ctx.fillStyle = "#b8d8f8"; ctx.fillRect(sx + 4, sy + 5 + pulse, 1, 3); ctx.fillRect(sx + 10, sy + 4 + (1 - pulse), 1, 3); }
+        ctx.fillStyle = fl.trim; ctx.fillRect(sx, sy + 2, 16, 1); ctx.fillRect(sx, sy + 14, 16, 2);
+        break;
+      }
+      drawTile("W", sx, sy, mapId, c, r);
+      ctx.fillStyle = "#4c3220"; ctx.fillRect(sx + 2, sy + 4, 12, 9);
+      ctx.fillStyle = period === "night" ? "#182858" : period === "evening" ? "#e88038" : period === "morning" ? "#f8c8a0" : (wet ? "#4c6282" : wth === "cloudy" ? "#98a8b8" : "#78c8f8");
       ctx.fillRect(sx + 3, sy + 5, 10, 7);
-      ctx.fillStyle = "#ffffff"; ctx.fillRect(sx + 7, sy + 5, 2, 7);
-      if (period === "night") { ctx.fillStyle = "#fff8b0"; ctx.fillRect(sx + 4, sy + 6, 2, 2); }
+      // Curtains flanking the glass
+      ctx.fillStyle = "#b84c52";
+      ctx.fillRect(sx + 2, sy + 4, 2, 8); ctx.fillRect(sx + 12, sy + 4, 2, 8);
+      ctx.fillStyle = "#f4f0e8"; ctx.fillRect(sx + 7, sy + 5, 2, 7);
+      if (period === "night" && !wet) { ctx.fillStyle = "#fff8b0"; ctx.fillRect(sx + 4, sy + 6, 2, 2); }
+      if (wet) { ctx.fillStyle = "#c8e0f8"; ctx.fillRect(sx + 5, sy + 6 + pulse, 1, 2); ctx.fillRect(sx + 10, sy + 7 - pulse, 1, 2); }
       break;
-    case "B": // Bed (head/top)
-      drawTile("_", sx, sy, mapId);
-      ctx.fillStyle = "#583820"; ctx.fillRect(sx + 1, sy + 1, 14, 15);
+    }
+    case "B": { // Bed head/frame with shadow
+      drawTile("_", sx, sy, mapId, c, r);
+      drawShadowStrip(sx + 1, sy + 13, 14, 3, 0.28);
+      ctx.fillStyle = "#4c301c"; ctx.fillRect(sx + 1, sy + 1, 14, 15);
       ctx.fillStyle = "#f8f8f0"; ctx.fillRect(sx + 2, sy + 3, 12, 6);
       ctx.fillStyle = "#c8d0e0"; ctx.fillRect(sx + 3, sy + 4, 10, 3);
-      ctx.fillStyle = "#3868b0"; ctx.fillRect(sx + 2, sy + 9, 12, 7);
+      ctx.fillStyle = "#3460a8"; ctx.fillRect(sx + 2, sy + 9, 12, 7);
       break;
-    case "b": // Bed (foot/blanket)
-      drawTile("_", sx, sy, mapId);
-      ctx.fillStyle = "#583820"; ctx.fillRect(sx + 1, sy, 14, 14);
-      ctx.fillStyle = "#3868b0"; ctx.fillRect(sx + 2, sy, 12, 12);
+    }
+    case "b": { // Bed foot/blanket with shadow
+      drawTile("_", sx, sy, mapId, c, r);
+      drawShadowStrip(sx + 1, sy + 13, 14, 2, 0.28);
+      ctx.fillStyle = "#4c301c"; ctx.fillRect(sx + 1, sy, 14, 14);
+      ctx.fillStyle = "#3460a8"; ctx.fillRect(sx + 2, sy, 12, 12);
       ctx.fillStyle = "#5888d0"; ctx.fillRect(sx + 3, sy + 2, 10, 4);
       break;
-    case "U": // Computer desk
-      drawTile("_", sx, sy, mapId);
-      ctx.fillStyle = "#785030"; ctx.fillRect(sx + 1, sy + 6, 14, 9);
-      ctx.fillStyle = "#d0d0d8"; ctx.fillRect(sx + 3, sy + 1, 10, 8);
-      ctx.fillStyle = pulse ? "#40d098" : "#28b078"; ctx.fillRect(sx + 4, sy + 2, 8, 5);
-      ctx.fillStyle = "#303038"; ctx.fillRect(sx + 4, sy + 10, 8, 2);
+    }
+    case "U": { // Computer desk with glowing screen & shadow
+      drawTile("_", sx, sy, mapId, c, r);
+      drawShadowStrip(sx + 1, sy + 13, 14, 3, 0.30);
+      ctx.fillStyle = "#6c482c"; ctx.fillRect(sx + 1, sy + 6, 14, 8);
+      ctx.fillStyle = "#282834"; ctx.fillRect(sx + 2, sy + 1, 12, 8);
+      ctx.fillStyle = steady ? "#34b880" : (pulse ? "#48e0a4" : "#28b078");
+      ctx.fillRect(sx + 3, sy + 2, 10, 5);
+      ctx.fillStyle = "#c8ffe8"; ctx.fillRect(sx + 4, sy + 3, 4, 1);
+      ctx.fillStyle = "#24242c"; ctx.fillRect(sx + 4, sy + 10, 8, 2);
       break;
-    case "t": // Table / coffee table
-      drawTile("_", sx, sy, mapId);
-      ctx.fillStyle = "#684424"; ctx.fillRect(sx + 2, sy + 4, 12, 10);
-      ctx.fillStyle = "#a07040"; ctx.fillRect(sx + 3, sy + 5, 10, 6);
-      ctx.fillStyle = "#e8e8e0"; ctx.fillRect(sx + 5, sy + 6, 3, 2);
+    }
+    case "o": { // Home kitchen counter with stove/sink detail & shadow
+      drawTile(":", sx, sy, mapId, c, r);
+      drawShadowStrip(sx, sy + 13, 16, 3, 0.28);
+      ctx.fillStyle = "#5c3e26"; ctx.fillRect(sx, sy + 4, 16, 10);
+      ctx.fillStyle = "#d8d4c8"; ctx.fillRect(sx, sy + 2, 16, 4);
+      if (c % 2 === 0) {
+        // Sink basin
+        ctx.fillStyle = "#7898b0"; ctx.fillRect(sx + 4, sy + 3, 8, 2);
+        ctx.fillStyle = "#c0c8d0"; ctx.fillRect(sx + 7, sy + 1, 2, 2);
+      } else {
+        // Kettle/cutting board
+        ctx.fillStyle = "#b85040"; ctx.fillRect(sx + 4, sy + 2, 5, 3);
+        ctx.fillStyle = "#e8e8e0"; ctx.fillRect(sx + 10, sy + 2, 3, 2);
+      }
       break;
-    case "S": // Sofa
-      drawTile("_", sx, sy, mapId);
-      ctx.fillStyle = "#385888"; ctx.fillRect(sx + 1, sy + 4, 14, 10);
-      ctx.fillStyle = "#5078b0"; ctx.fillRect(sx + 2, sy + 5, 12, 5);
-      ctx.fillStyle = "#284068"; ctx.fillRect(sx + 1, sy + 10, 14, 4);
+    }
+    case "j": { // Home bookshelf with colorful books & shadow
+      drawTile("_", sx, sy, mapId, c, r);
+      drawShadowStrip(sx + 1, sy + 13, 14, 3, 0.28);
+      ctx.fillStyle = "#54341e"; ctx.fillRect(sx + 1, sy + 1, 14, 13);
+      ctx.fillStyle = "#342012"; ctx.fillRect(sx + 2, sy + 3, 12, 4); ctx.fillRect(sx + 2, sy + 8, 12, 4);
+      ctx.fillStyle = "#c84040"; ctx.fillRect(sx + 3, sy + 3, 2, 4);
+      ctx.fillStyle = "#4888d0"; ctx.fillRect(sx + 6, sy + 3, 2, 4);
+      ctx.fillStyle = "#e8c040"; ctx.fillRect(sx + 9, sy + 3, 3, 4);
+      ctx.fillStyle = "#40a858"; ctx.fillRect(sx + 4, sy + 8, 3, 4);
+      ctx.fillStyle = "#c87830"; ctx.fillRect(sx + 8, sy + 8, 3, 4);
       break;
-    case "V": // TV
-      drawTile("_", sx, sy, mapId);
-      ctx.fillStyle = "#483020"; ctx.fillRect(sx + 2, sy + 8, 12, 7);
-      ctx.fillStyle = "#202028"; ctx.fillRect(sx + 2, sy + 1, 12, 9);
-      ctx.fillStyle = pulse ? "#5898d8" : "#4078b8"; ctx.fillRect(sx + 3, sy + 2, 10, 6);
+    }
+    case "t": { // Table / coffee table with shadow
+      drawTile("_", sx, sy, mapId, c, r);
+      drawShadowStrip(sx + 2, sy + 12, 12, 3, 0.28);
+      ctx.fillStyle = "#583820"; ctx.fillRect(sx + 2, sy + 4, 12, 9);
+      ctx.fillStyle = "#a07040"; ctx.fillRect(sx + 3, sy + 5, 10, 5);
+      ctx.fillStyle = "#f0ece0"; ctx.fillRect(sx + 5, sy + 6, 3, 2);
       break;
-    case "y": // Potted plant
-      drawTile(isFloor ? "X" : "_", sx, sy, mapId);
-      ctx.fillStyle = "#985030"; ctx.fillRect(sx + 5, sy + 10, 6, 5);
-      ctx.fillStyle = "#206828"; ctx.fillRect(sx + 3, sy + 3, 10, 8);
-      ctx.fillStyle = "#40a848"; ctx.fillRect(sx + 4, sy + 2, 8, 5);
+    }
+    case "S": { // Sofa with cushions & shadow
+      drawTile("_", sx, sy, mapId, c, r);
+      drawShadowStrip(sx + 1, sy + 12, 14, 3, 0.30);
+      ctx.fillStyle = "#284068"; ctx.fillRect(sx + 1, sy + 4, 14, 10);
+      ctx.fillStyle = "#4a74b0"; ctx.fillRect(sx + 2, sy + 5, 5, 4); ctx.fillRect(sx + 9, sy + 5, 5, 4);
+      ctx.fillStyle = "#345688"; ctx.fillRect(sx + 2, sy + 9, 12, 4);
+      ctx.fillStyle = "#d86060"; ctx.fillRect(sx + 3, sy + 5, 2, 2); // throw pillow
       break;
-    case "D": // Exit mat
-      ctx.fillStyle = isFloor ? fl.carpetA : (mapId === "gas" ? "#c8d0d0" : "#c89860");
+    }
+    case "V": { // TV with animated static/program & shadow
+      drawTile("_", sx, sy, mapId, c, r);
+      drawShadowStrip(sx + 2, sy + 13, 12, 3, 0.30);
+      ctx.fillStyle = "#483020"; ctx.fillRect(sx + 2, sy + 8, 12, 6);
+      ctx.fillStyle = "#1c1c24"; ctx.fillRect(sx + 2, sy + 1, 12, 9);
+      ctx.fillStyle = steady ? "#4880b8" : (pulse ? "#60a8e0" : "#3c6fa8");
+      ctx.fillRect(sx + 3, sy + 2, 10, 6);
+      if (!steady) {
+        ctx.fillStyle = "#d8f0ff";
+        ctx.fillRect(sx + 4 + pulse * 3, sy + 3, 3, 2);
+        ctx.fillRect(sx + 8 - pulse * 2, sy + 6, 3, 1);
+      }
+      break;
+    }
+    case "y": { // Potted plant with contact shadow
+      drawTile(isFloor ? "X" : "_", sx, sy, mapId, c, r);
+      drawShadowStrip(sx + 4, sy + 13, 8, 3, 0.28);
+      ctx.fillStyle = "#904828"; ctx.fillRect(sx + 5, sy + 10, 6, 5);
+      ctx.fillStyle = "#1c5e24"; ctx.fillRect(sx + 3, sy + 3, 10, 8);
+      ctx.fillStyle = "#3ea044"; ctx.fillRect(sx + 4, sy + 2, 8, 5);
+      ctx.fillStyle = "#68c860"; ctx.fillRect(sx + 5, sy + 2, 3, 2);
+      break;
+    }
+    case "D": { // Exit mat
+      ctx.fillStyle = isFloor ? fl.carpetA : (mapId === "gas" ? "#d4d8d4" : "#b88852");
       ctx.fillRect(sx, sy, 16, 16);
-      ctx.fillStyle = "#b84038"; ctx.fillRect(sx + 2, sy + 10, 12, 5);
-      ctx.fillStyle = "#f0d068"; ctx.fillRect(sx + 6, sy + 12, 4, 2);
+      ctx.fillStyle = "#a8302c"; ctx.fillRect(sx + 2, sy + 9, 12, 6);
+      ctx.fillStyle = "#f0d068"; ctx.fillRect(sx + 5, sy + 12, 6, 2);
       break;
+    }
 
     // --- GAS STATION INTERIOR ---
-    case "l": // Linoleum floor
+    case "l": { // Linoleum floor
       ctx.fillStyle = "#d8dcd8"; ctx.fillRect(sx, sy, 16, 16);
       ctx.fillStyle = "#c0c8c8"; ctx.fillRect(sx, sy, 8, 8); ctx.fillRect(sx + 8, sy + 8, 8, 8);
       break;
-    case "K": // Gas wall
+    }
+    case "K": { // Gas interior wall with posters & stripe
       ctx.fillStyle = "#e8ece8"; ctx.fillRect(sx, sy, 16, 16);
-      ctx.fillStyle = "#d83830"; ctx.fillRect(sx, sy + 12, 16, 2);
+      ctx.fillStyle = "#c82828"; ctx.fillRect(sx, sy + 12, 16, 2);
       ctx.fillStyle = "#2880a8"; ctx.fillRect(sx, sy + 14, 16, 2);
-      break;
-    case "x": // Drink cooler
-      ctx.fillStyle = "#283848"; ctx.fillRect(sx, sy, 16, 16);
-      ctx.fillStyle = "#68c8f0"; ctx.fillRect(sx + 2, sy + 2, 5, 11); ctx.fillRect(sx + 9, sy + 2, 5, 11);
-      ctx.fillStyle = "#f85050"; ctx.fillRect(sx + 3, sy + 5, 3, 2);
-      ctx.fillStyle = "#50d860"; ctx.fillRect(sx + 10, sy + 8, 3, 2);
-      break;
-    case "m": // Snack shelf
-      drawTile("l", sx, sy, mapId);
-      ctx.fillStyle = "#505860"; ctx.fillRect(sx + 1, sy + 2, 14, 12);
-      ctx.fillStyle = "#f0c030"; ctx.fillRect(sx + 2, sy + 3, 5, 3);
-      ctx.fillStyle = "#e85040"; ctx.fillRect(sx + 9, sy + 3, 5, 3);
-      ctx.fillStyle = "#4898e0"; ctx.fillRect(sx + 2, sy + 8, 5, 3);
-      ctx.fillStyle = "#50b858"; ctx.fillRect(sx + 9, sy + 8, 5, 3);
-      break;
-    case "M": // Gas counter
-      drawTile("l", sx, sy, mapId);
-      ctx.fillStyle = "#586068"; ctx.fillRect(sx, sy + 3, 16, 11);
-      ctx.fillStyle = "#d8d0c0"; ctx.fillRect(sx, sy + 2, 16, 4);
-      ctx.fillStyle = "#282830"; ctx.fillRect(sx + 4, sy + 1, 6, 4);
-      break;
-    case "J": // Scratcher kiosk machine
-      drawTile("l", sx, sy, mapId);
-      ctx.fillStyle = "#186838"; ctx.fillRect(sx + 2, sy + 1, 12, 14);
-      ctx.fillStyle = pulse ? "#f8e048" : "#48e078"; ctx.fillRect(sx + 3, sy + 2, 10, 4);
-      ctx.fillStyle = "#f8f8f0"; ctx.fillRect(sx + 4, sy + 8, 3, 4); ctx.fillRect(sx + 9, sy + 8, 3, 4);
-      break;
-
-    // --- CASINO FLOORS ---
-    case "X": // Casino carpet
-      ctx.fillStyle = fl.carpetA; ctx.fillRect(sx, sy, 16, 16);
-      ctx.fillStyle = fl.carpetB;
-      ctx.fillRect(sx, sy, 8, 8); ctx.fillRect(sx + 8, sy + 8, 8, 8);
-      if (Number(mapId.slice(6)) >= 2) {
-        ctx.fillStyle = fl.trim;
-        ctx.fillRect(sx + 7, sy + 7, 2, 2);
+      if (mapId === "gas" && r === 0 && (c === 6 || c === 8)) {
+        ctx.fillStyle = c === 6 ? "#e8b838" : "#2878c0"; ctx.fillRect(sx + 3, sy + 3, 10, 7);
+        ctx.fillStyle = "#f8f8f0"; ctx.fillRect(sx + 5, sy + 5, 6, 2);
       }
       break;
-    case "Q": // Casino wall
+    }
+    case "v": { // Gas interior storefront window matching exterior glass
+      ctx.fillStyle = "#d8dce0"; ctx.fillRect(sx, sy, 16, 16);
+      ctx.fillStyle = "#283848"; ctx.fillRect(sx + 1, sy + 3, 14, 10);
+      ctx.fillStyle = period === "night" ? "#1c2c58" : (wet ? "#4c6888" : wth === "cloudy" ? "#9cb0bc" : "#8ed0ec");
+      ctx.fillRect(sx + 2, sy + 4, 12, 8);
+      if (wet) { ctx.fillStyle = "#c8e0f8"; ctx.fillRect(sx + 4, sy + 5 + pulse, 1, 3); }
+      break;
+    }
+    case "x": { // Drink cooler wall with colorful bottle rows & glass sheen
+      ctx.fillStyle = "#203040"; ctx.fillRect(sx, sy, 16, 16);
+      ctx.fillStyle = "#88d8f8"; ctx.fillRect(sx + 1, sy + 2, 6, 12); ctx.fillRect(sx + 9, sy + 2, 6, 12);
+      ctx.fillStyle = "#e84040"; ctx.fillRect(sx + 2, sy + 4, 4, 2); ctx.fillRect(sx + 10, sy + 8, 4, 2);
+      ctx.fillStyle = "#40c858"; ctx.fillRect(sx + 2, sy + 8, 4, 2); ctx.fillRect(sx + 10, sy + 4, 4, 2);
+      ctx.fillStyle = "#f8d040"; ctx.fillRect(sx + 2, sy + 11, 4, 2); ctx.fillRect(sx + 10, sy + 11, 4, 2);
+      ctx.fillStyle = "#ffffff"; ctx.fillRect(sx + 2, sy + 3, 1, 5); ctx.fillRect(sx + 10, sy + 3, 1, 5);
+      break;
+    }
+    case "i": { // Magazine rack with shadow
+      drawTile("l", sx, sy, mapId, c, r);
+      drawShadowStrip(sx + 1, sy + 13, 14, 3, 0.25);
+      ctx.fillStyle = "#3c4450"; ctx.fillRect(sx + 1, sy + 2, 14, 12);
+      ctx.fillStyle = "#e84858"; ctx.fillRect(sx + 2, sy + 3, 5, 4);
+      ctx.fillStyle = "#4090e0"; ctx.fillRect(sx + 9, sy + 3, 5, 4);
+      ctx.fillStyle = "#f0d040"; ctx.fillRect(sx + 2, sy + 8, 5, 4);
+      ctx.fillStyle = "#50b868"; ctx.fillRect(sx + 9, sy + 8, 5, 4);
+      break;
+    }
+    case "m": { // Product shelf with price tags & shadow
+      drawTile("l", sx, sy, mapId, c, r);
+      drawShadowStrip(sx + 1, sy + 13, 14, 3, 0.25);
+      ctx.fillStyle = "#485058"; ctx.fillRect(sx + 1, sy + 2, 14, 12);
+      ctx.fillStyle = "#f0c030"; ctx.fillRect(sx + 2, sy + 3, 5, 3);
+      ctx.fillStyle = "#e84838"; ctx.fillRect(sx + 9, sy + 3, 5, 3);
+      ctx.fillStyle = "#4898e0"; ctx.fillRect(sx + 2, sy + 8, 5, 3);
+      ctx.fillStyle = "#50b858"; ctx.fillRect(sx + 9, sy + 8, 5, 3);
+      // Tiny white/yellow price tags
+      ctx.fillStyle = "#f8f8c0";
+      ctx.fillRect(sx + 3, sy + 6, 3, 1); ctx.fillRect(sx + 10, sy + 6, 3, 1);
+      ctx.fillRect(sx + 3, sy + 11, 3, 1); ctx.fillRect(sx + 10, sy + 11, 3, 1);
+      break;
+    }
+    case "M": { // Gas counter with register & shadow
+      drawTile("l", sx, sy, mapId, c, r);
+      drawShadowStrip(sx, sy + 13, 16, 3, 0.25);
+      ctx.fillStyle = "#4c5460"; ctx.fillRect(sx, sy + 3, 16, 11);
+      ctx.fillStyle = "#d8d0c0"; ctx.fillRect(sx, sy + 2, 16, 4);
+      if (r === 2) {
+        ctx.fillStyle = "#282830"; ctx.fillRect(sx + 4, sy + 0, 7, 5);
+        ctx.fillStyle = "#88f0a0"; ctx.fillRect(sx + 5, sy + 1, 4, 2);
+      }
+      break;
+    }
+    case "J": { // Scratcher kiosk machine with shadow
+      drawTile("l", sx, sy, mapId, c, r);
+      drawShadowStrip(sx + 2, sy + 13, 12, 3, 0.25);
+      ctx.fillStyle = "#186838"; ctx.fillRect(sx + 2, sy + 1, 12, 13);
+      ctx.fillStyle = steady ? "#e8c840" : (pulse ? "#f8e048" : "#48e078"); ctx.fillRect(sx + 3, sy + 2, 10, 4);
+      ctx.fillStyle = "#f8f8f0"; ctx.fillRect(sx + 4, sy + 8, 3, 4); ctx.fillRect(sx + 9, sy + 8, 3, 4);
+      break;
+    }
+
+    // --- CASINO FLOORS (calm solid dark carpet + plain centered red runner, NO checkerboard or dot grid) ---
+    case "X": {
+      const isRunner = isFloor && (c === 5 || c === 6) && r >= 1 && r <= 8;
+      if (isRunner) {
+        ctx.fillStyle = fl.runner; ctx.fillRect(sx, sy, 16, 16);
+        ctx.fillStyle = fl.trim;
+        if (c === 5) ctx.fillRect(sx, sy, 1, 16);
+        if (c === 6) ctx.fillRect(sx + 15, sy, 1, 16);
+      } else {
+        ctx.fillStyle = fl.carpetA; ctx.fillRect(sx, sy, 16, 16);
+        // Subtle recessed edge shadow only along outer walls
+        if (isFloor) {
+          ctx.fillStyle = "rgba(10,4,10,0.28)";
+          if (r === 1) ctx.fillRect(sx, sy, 16, 2);
+          if (r === 8) ctx.fillRect(sx, sy + 14, 16, 2);
+          if (c === 1) ctx.fillRect(sx, sy, 2, 16);
+          if (c === 10) ctx.fillRect(sx + 14, sy, 2, 16);
+        }
+      }
+      break;
+    }
+    case "Q": { // Casino wall with wainscot, trim & balanced framed posters
       ctx.fillStyle = fl.wall; ctx.fillRect(sx, sy, 16, 16);
-      ctx.fillStyle = fl.wallTop; ctx.fillRect(sx, sy, 16, 4);
-      ctx.fillStyle = fl.trim; ctx.fillRect(sx, sy + 4, 16, 1); ctx.fillRect(sx, sy + 14, 16, 2);
+      ctx.fillStyle = fl.wallTop; ctx.fillRect(sx, sy, 16, 3);
+      ctx.fillStyle = fl.trim; ctx.fillRect(sx, sy + 3, 16, 1); ctx.fillRect(sx, sy + 14, 16, 2);
+      if (isFloor && r === 0 && c === 8) {
+        // Framed Ace of Spades wall poster (mirrors reference!)
+        ctx.fillStyle = "#2b1c2e"; ctx.fillRect(sx + 3, sy + 5, 10, 8);
+        ctx.fillStyle = "#f6f2e8"; ctx.fillRect(sx + 4, sy + 6, 8, 6);
+        ctx.fillStyle = "#181822"; ctx.fillRect(sx + 7, sy + 7, 2, 3); ctx.fillRect(sx + 6, sy + 8, 4, 2); ctx.fillRect(sx + 7, sy + 10, 2, 1);
+      } else if (isFloor && r === 0 && c === 10) {
+        // Framed poker chips wall poster (mirrors reference!)
+        ctx.fillStyle = "#2b1c2e"; ctx.fillRect(sx + 3, sy + 5, 10, 8);
+        ctx.fillStyle = "#3a2848"; ctx.fillRect(sx + 4, sy + 6, 8, 6);
+        ctx.fillStyle = "#2e5cc0"; ctx.fillRect(sx + 5, sy + 8, 3, 3);
+        ctx.fillStyle = "#c82834"; ctx.fillRect(sx + 8, sy + 7, 3, 3);
+      }
       break;
-    case "E": // Elevator door
-      ctx.fillStyle = fl.wallTop; ctx.fillRect(sx, sy, 16, 16);
-      ctx.fillStyle = "#d8b848"; ctx.fillRect(sx + 1, sy + 1, 14, 15);
-      ctx.fillStyle = "#706040"; ctx.fillRect(sx + 2, sy + 3, 5, 13); ctx.fillRect(sx + 9, sy + 3, 5, 13);
-      ctx.fillStyle = "#ffe868"; ctx.fillRect(sx + 6, sy + 1, 4, 2);
+    }
+    case "E": { // Brushed-silver elevator door with warm brass trim & sconce
+      ctx.fillStyle = fl.wall; ctx.fillRect(sx, sy, 16, 16);
+      ctx.fillStyle = fl.wallTop; ctx.fillRect(sx, sy, 16, 3);
+      ctx.fillStyle = "#484440"; ctx.fillRect(sx + 1, sy + 4, 14, 12);
+      ctx.fillStyle = "#b8bcc4"; ctx.fillRect(sx + 2, sy + 5, 12, 11);
+      ctx.fillStyle = "#8c909a"; ctx.fillRect(sx + 1, sy + 5, 1, 11); ctx.fillRect(sx + 14, sy + 5, 1, 11);
+      ctx.fillStyle = "#5a5e68"; ctx.fillRect(sx + (c === 5 ? 15 : 0), sy + 5, 1, 11);
+      ctx.fillStyle = "#f4dc70";
+      if (c === 5) ctx.fillRect(sx + 0, sy + 7, 2, 3);
+      if (c === 6) ctx.fillRect(sx + 14, sy + 7, 2, 3);
       break;
-    case "$": // Cashier booth counter
-      drawTile("X", sx, sy, mapId);
-      ctx.fillStyle = fl.wallTop; ctx.fillRect(sx, sy + 2, 16, 12);
-      ctx.fillStyle = fl.trim; ctx.fillRect(sx, sy + 1, 16, 3);
-      ctx.fillStyle = "#f8e878"; ctx.fillRect(sx + 6, sy + 5, 4, 5);
+    }
+    case "$": { // Warm oak cashier counter with brass trim & ledger tray
+      drawTile("X", sx, sy, mapId, c, r);
+      drawShadowStrip(sx, sy + 13, 16, 3, 0.30);
+      ctx.fillStyle = "#6e421e"; ctx.fillRect(sx, sy + 3, 16, 11);
+      ctx.fillStyle = "#a87038"; ctx.fillRect(sx, sy + 2, 16, 4);
+      ctx.fillStyle = "#e0b848"; ctx.fillRect(sx, sy + 1, 16, 1); ctx.fillRect(sx, sy + 12, 16, 1);
+      ctx.fillStyle = "#f4f0e4"; ctx.fillRect(sx + 3, sy + 3, 4, 2);
+      ctx.fillStyle = "#283038"; ctx.fillRect(sx + 10, sy + 2, 4, 3);
       break;
-    case "z": // Velvet rope / barrier
-      drawTile("X", sx, sy, mapId);
+    }
+    case "z": { // Velvet rope / barrier with contact shadow
+      drawTile("X", sx, sy, mapId, c, r);
+      drawShadowStrip(sx + 1, sy + 13, 14, 2, 0.28);
       ctx.fillStyle = fl.trim; ctx.fillRect(sx + 1, sy + 6, 3, 8); ctx.fillRect(sx + 12, sy + 6, 3, 8);
       ctx.fillStyle = "#c82030"; ctx.fillRect(sx + 3, sy + 8, 10, 2);
       break;
-    // Game Stations (distinct pixel art!)
-    case "1": // SLOTS
-      drawTile("X", sx, sy, mapId);
-      ctx.fillStyle = "#b82830"; ctx.fillRect(sx + 2, sy + 1, 12, 14);
-      ctx.fillStyle = "#f8d850"; ctx.fillRect(sx + 2, sy + 1, 12, 2);
-      ctx.fillStyle = "#f8f8f0"; ctx.fillRect(sx + 3, sy + 4, 10, 5);
-      ctx.fillStyle = pulse ? "#e83030" : "#3078e8";
-      ctx.fillRect(sx + 4, sy + 5, 2, 3); ctx.fillRect(sx + 7, sy + 5, 2, 3); ctx.fillRect(sx + 10, sy + 5, 2, 3);
-      ctx.fillStyle = "#181820"; ctx.fillRect(sx + 4, sy + 11, 8, 2);
+    }
+    // Game Stations (high contrast wood/dark frames + contact shadows + calm lights)
+    case "1": { // SLOTS (facing inward toward center floor on side walls)
+      drawTile("X", sx, sy, mapId, c, r);
+      drawShadowStrip(sx + 1, sy + 13, 14, 3, 0.34);
+      const faceLeft = c >= 8;
+      ctx.fillStyle = "#241216"; ctx.fillRect(sx + 1, sy + 1, 14, 14);
+      ctx.fillStyle = "#b8242c"; ctx.fillRect(sx + 2, sy + 2, 12, 12);
+      ctx.fillStyle = steady ? "#e8c040" : (pulse ? "#ffe468" : "#d49828"); ctx.fillRect(sx + 2, sy + 1, 12, 2);
+      ctx.fillStyle = "#f6f4ec"; ctx.fillRect(sx + (faceLeft ? 3 : 4), sy + 4, 9, 5);
+      ctx.fillStyle = steady ? "#d82828" : (pulse ? "#d82828" : "#2e6cd8");
+      ctx.fillRect(sx + (faceLeft ? 4 : 5), sy + 5, 2, 3);
+      ctx.fillRect(sx + (faceLeft ? 7 : 8), sy + 5, 2, 3);
+      ctx.fillStyle = "#483020"; ctx.fillRect(sx + 3, sy + 11, 10, 2);
       break;
-    case "2": // BLACKJACK table
-      drawTile("X", sx, sy, mapId);
-      ctx.fillStyle = "#58341c"; ctx.fillRect(sx + 1, sy + 2, 14, 12);
-      ctx.fillStyle = "#188848"; ctx.fillRect(sx + 2, sy + 3, 12, 9);
-      ctx.fillStyle = "#f8f8f0"; ctx.fillRect(sx + 4, sy + 5, 3, 4); ctx.fillRect(sx + 9, sy + 5, 3, 4);
-      ctx.fillStyle = "#c82020"; ctx.fillRect(sx + 5, sy + 6, 1, 2);
+    }
+    case "2": // BLACKJACK table (compact character-scale emerald felt + tiny stools in front)
+      drawTile("X", sx, sy, mapId, c, r);
+      drawShadowStrip(sx + 1, sy + 13, 14, 3, 0.34);
+      ctx.fillStyle = "#422414"; ctx.fillRect(sx + 1, sy + 2, 14, 11);
+      ctx.fillStyle = "#e0b848"; ctx.fillRect(sx + 2, sy + 2, 12, 1);
+      ctx.fillStyle = "#187c44"; ctx.fillRect(sx + 2, sy + 3, 12, 8);
+      ctx.fillStyle = "#f8f6ee"; ctx.fillRect(sx + 5, sy + 5, 2, 3); ctx.fillRect(sx + 9, sy + 5, 2, 3);
+      ctx.fillStyle = "#c82028"; ctx.fillRect(sx + 6, sy + 6, 1, 1);
+      // Small red seats in front
+      ctx.fillStyle = "#8e202c"; ctx.fillRect(sx + 3, sy + 13, 4, 2); ctx.fillRect(sx + 9, sy + 13, 4, 2);
       break;
-    case "3": // PLINKO board
-      drawTile("X", sx, sy, mapId);
-      ctx.fillStyle = "#284080"; ctx.fillRect(sx + 2, sy + 1, 12, 14);
-      ctx.fillStyle = "#f8d850"; ctx.fillRect(sx + 2, sy + 1, 12, 1);
-      ctx.fillStyle = "#e8e8f0";
+    case "3": // PLINKO board (mirrors Roulette cleanly)
+      drawTile("X", sx, sy, mapId, c, r);
+      drawShadowStrip(sx + 1, sy + 13, 14, 3, 0.34);
+      ctx.fillStyle = "#281c48"; ctx.fillRect(sx + 2, sy + 1, 12, 13);
+      ctx.fillStyle = "#e8c048"; ctx.fillRect(sx + 2, sy + 1, 12, 1);
+      ctx.fillStyle = "#ececf4";
       ctx.fillRect(sx + 7, sy + 4, 1, 1); ctx.fillRect(sx + 5, sy + 6, 1, 1); ctx.fillRect(sx + 9, sy + 6, 1, 1);
       ctx.fillRect(sx + 4, sy + 9, 1, 1); ctx.fillRect(sx + 7, sy + 9, 1, 1); ctx.fillRect(sx + 11, sy + 9, 1, 1);
-      ctx.fillStyle = "#f85050"; ctx.fillRect(sx + 6 + pulse * 2, sy + 3, 2, 2);
+      ctx.fillStyle = "#f8d048"; ctx.fillRect(sx + 7, sy + (steady ? 3 : 3 + pulse * 2), 2, 2);
+      ctx.fillStyle = "#7a2434"; ctx.fillRect(sx + 3, sy + 13, 4, 2); ctx.fillRect(sx + 9, sy + 13, 4, 2);
       break;
     case "4": // MINES terminal
-      drawTile("X", sx, sy, mapId);
-      ctx.fillStyle = "#303848"; ctx.fillRect(sx + 2, sy + 1, 12, 14);
+      drawTile("X", sx, sy, mapId, c, r);
+      drawShadowStrip(sx + 1, sy + 13, 14, 3, 0.35);
+      ctx.fillStyle = "#283040"; ctx.fillRect(sx + 2, sy + 1, 12, 14);
       ctx.fillStyle = "#182028"; ctx.fillRect(sx + 3, sy + 3, 10, 8);
       ctx.fillStyle = "#48d888"; ctx.fillRect(sx + 4, sy + 4, 3, 3); ctx.fillRect(sx + 9, sy + 7, 3, 3);
       ctx.fillStyle = "#e84040"; ctx.fillRect(sx + 9, sy + 4, 3, 2);
       break;
     case "5": // CRAPS table
-      drawTile("X", sx, sy, mapId);
-      ctx.fillStyle = "#583018"; ctx.fillRect(sx + 1, sy + 2, 14, 12);
-      ctx.fillStyle = "#1c7848"; ctx.fillRect(sx + 2, sy + 3, 12, 9);
+      drawTile("X", sx, sy, mapId, c, r);
+      drawShadowStrip(sx + 1, sy + 13, 14, 3, 0.35);
+      ctx.fillStyle = "#3a2010"; ctx.fillRect(sx + 1, sy + 2, 14, 12);
+      ctx.fillStyle = "#1c804c"; ctx.fillRect(sx + 2, sy + 3, 12, 9);
       ctx.fillStyle = "#f8f8f0"; ctx.fillRect(sx + 4, sy + 5, 3, 3); ctx.fillRect(sx + 9, sy + 7, 3, 3);
       ctx.fillStyle = "#d82828"; ctx.fillRect(sx + 5, sy + 6, 1, 1); ctx.fillRect(sx + 10, sy + 8, 1, 1);
       break;
     case "6": // VIDEO POKER
-      drawTile("X", sx, sy, mapId);
+      drawTile("X", sx, sy, mapId, c, r);
+      drawShadowStrip(sx + 1, sy + 13, 14, 3, 0.35);
       ctx.fillStyle = "#283058"; ctx.fillRect(sx + 2, sy + 1, 12, 14);
       ctx.fillStyle = "#f0d060"; ctx.fillRect(sx + 2, sy + 1, 12, 2);
       ctx.fillStyle = "#185838"; ctx.fillRect(sx + 3, sy + 4, 10, 6);
       ctx.fillStyle = "#f8f8f0"; ctx.fillRect(sx + 4, sy + 5, 2, 4); ctx.fillRect(sx + 7, sy + 5, 2, 4); ctx.fillRect(sx + 10, sy + 5, 2, 4);
       break;
     case "7": // ROCKET terminal
-      drawTile("X", sx, sy, mapId);
+      drawTile("X", sx, sy, mapId, c, r);
+      drawShadowStrip(sx + 1, sy + 13, 14, 3, 0.35);
       ctx.fillStyle = "#1c2030"; ctx.fillRect(sx + 2, sy + 1, 12, 14);
       ctx.fillStyle = "#f8a030"; ctx.fillRect(sx + 2, sy + 1, 12, 1);
       ctx.fillStyle = "#0c1428"; ctx.fillRect(sx + 3, sy + 3, 10, 8);
-      ctx.fillStyle = pulse ? "#f85030" : "#f8d840";
+      ctx.fillStyle = steady ? "#f8d840" : (pulse ? "#f85030" : "#f8d840");
       ctx.fillRect(sx + 4, sy + 9, 2, 1); ctx.fillRect(sx + 6, sy + 7, 2, 2); ctx.fillRect(sx + 9, sy + 4, 2, 3);
       break;
-    case "8": // ROULETTE table (green felt + red/black wheel)
-      drawTile("X", sx, sy, mapId);
-      ctx.fillStyle = "#583018"; ctx.fillRect(sx + 1, sy + 2, 14, 12);
-      ctx.fillStyle = "#14703c"; ctx.fillRect(sx + 2, sy + 3, 12, 10);
+    case "8": // ROULETTE table (mahogany + emerald felt + wheel + front seats)
+      drawTile("X", sx, sy, mapId, c, r);
+      drawShadowStrip(sx + 1, sy + 13, 14, 3, 0.34);
+      ctx.fillStyle = "#422414"; ctx.fillRect(sx + 1, sy + 2, 14, 11);
+      ctx.fillStyle = "#187c44"; ctx.fillRect(sx + 2, sy + 3, 12, 9);
       ctx.fillStyle = "#c8a038"; ctx.fillRect(sx + 3, sy + 4, 6, 6);
       ctx.fillStyle = "#c82028"; ctx.fillRect(sx + 4, sy + 5, 2, 2); ctx.fillRect(sx + 6, sy + 7, 2, 2);
       ctx.fillStyle = "#181820"; ctx.fillRect(sx + 6, sy + 5, 2, 2); ctx.fillRect(sx + 4, sy + 7, 2, 2);
-      ctx.fillStyle = pulse ? "#ffffff" : "#f8d850"; ctx.fillRect(sx + 10, sy + 5, 3, 2); ctx.fillRect(sx + 10, sy + 8, 3, 2);
+      ctx.fillStyle = steady ? "#f8d850" : (pulse ? "#ffffff" : "#f8d850");
+      ctx.fillRect(sx + 10, sy + 5, 3, 2); ctx.fillRect(sx + 10, sy + 8, 3, 2);
+      ctx.fillStyle = "#7a2434"; ctx.fillRect(sx + 3, sy + 13, 4, 2); ctx.fillRect(sx + 9, sy + 13, 4, 2);
       break;
     case "9": // BIG SIX vertical prize wheel
-      drawTile("X", sx, sy, mapId);
+      drawTile("X", sx, sy, mapId, c, r);
+      drawShadowStrip(sx + 3, sy + 13, 10, 3, 0.35);
       ctx.fillStyle = "#3a2418"; ctx.fillRect(sx + 6, sy + 11, 4, 4);
       ctx.fillStyle = "#181820"; ctx.fillRect(sx + 2, sy + 1, 12, 11);
       ctx.fillStyle = "#e84040"; ctx.fillRect(sx + 4, sy + 2, 4, 4);
       ctx.fillStyle = "#f8d040"; ctx.fillRect(sx + 8, sy + 2, 4, 4);
       ctx.fillStyle = "#3888e8"; ctx.fillRect(sx + 4, sy + 6, 4, 4);
       ctx.fillStyle = "#48c868"; ctx.fillRect(sx + 8, sy + 6, 4, 4);
-      ctx.fillStyle = pulse ? "#ffffff" : "#f8f080"; ctx.fillRect(sx + 7, sy + 0, 2, 2);
+      ctx.fillStyle = steady ? "#f8f080" : (pulse ? "#ffffff" : "#f8f080");
+      ctx.fillRect(sx + 7, sy + 0, 2, 2);
       break;
     case "a": // BACCARAT VIP table
-      drawTile("X", sx, sy, mapId);
+      drawTile("X", sx, sy, mapId, c, r);
+      drawShadowStrip(sx + 1, sy + 13, 14, 3, 0.35);
       ctx.fillStyle = "#281828"; ctx.fillRect(sx + 1, sy + 2, 14, 12);
       ctx.fillStyle = "#204078"; ctx.fillRect(sx + 2, sy + 3, 12, 10);
       ctx.fillStyle = "#f0c848"; ctx.fillRect(sx + 2, sy + 3, 12, 1); ctx.fillRect(sx + 2, sy + 12, 12, 1);
@@ -1907,7 +2423,7 @@ function drawTile(code, sx, sy, mapId) {
 // ============================================================================
 // 6. WORLD MAPS, NPCs, DIALOGUE, CUTSCENE & TIME/ENERGY/FAMILY SYSTEMS
 // ============================================================================
-const SOLID_TILES = new Set(["T","w","n","L","s","r","h","g","q","P","k","c","W","O","B","b","U","t","S","V","y","K","x","m","M","J","Q","$","z","1","2","3","4","5","6","7","8","9","a"]);
+const SOLID_TILES = new Set(["T","w","n","L","s","r","h","g","q","P","k","c","W","O","B","b","U","o","j","t","S","V","y","K","v","x","i","m","M","J","Q","$","z","1","2","3","4","5","6","7","8","9","a"]);
 
 const MAPS = {
   town: {
@@ -1918,43 +2434,38 @@ const MAPS = {
       "T.f...ccCCccc...f..T",
       "T...ppppRRppppp....T",
       "T...ppppRRppppp.s..T",
-      "T.sL,,,,,L,,,,,L...T",
-      "T..,...f...f...,...T",
-      "T.rrrr.,...gggggg,.T",
-      "T.hHHh.,...qGGGGq,.T",
-      "T..,,..,...P.,,P.,.T",
-      "T..,,,,L,,,,,L,,,..T",
-      "T.f.nnnn...wwww..f.T",
+      "T.f....L,,....f....T",
+      "T...f...,,L..f...f.T",
+      "T.rrr...,,.gggggg..T",
+      "T.hHh.sL,,.qqqqGq..T",
+      "T..,,,,,,,,P,,,,P..T",
+      "T..,,,,,,,,,,,,,...T",
+      "T..Lnn..f.LwwwwL...T",
       "T...f......wwww....T",
       "TTTTTTTTTTTTTTTTTTTT"
     ],
     warps: {
       "3,8": { map: "home", x: 4, y: 7, dir: "up" },
-      "4,8": { map: "home", x: 5, y: 7, dir: "up" },
-      "12,8": { map: "gas", x: 4, y: 7, dir: "up" },
-      "13,8": { map: "gas", x: 5, y: 7, dir: "up" },
-      "14,8": { map: "gas", x: 5, y: 7, dir: "up" },
-      "15,8": { map: "gas", x: 5, y: 7, dir: "up" },
+      "15,8": { map: "gas", x: 6, y: 7, dir: "up" },
       "8,2": { map: "casino1", x: 5, y: 8, dir: "up" },
       "9,2": { map: "casino1", x: 6, y: 8, dir: "up" }
     }
   },
   home: {
-    name: "HOME", indoor: true, w: 10, h: 9,
+    name: "HOME", indoor: true, w: 9, h: 9,
     grid: [
-      "WWOWWWOWWW",
-      "WB_y____UW",
-      "Wb______tW",
-      "W___uuu__W",
-      "W___uuu__W",
-      "W_S______W",
-      "W_t__V__yW",
-      "W________W",
-      "WWWWDDWWWW"
+      "WWOWWWOWW",
+      "WB=y__ooW",
+      "Wb=___::W",
+      "W__uuu_UW",
+      "W_Suuu__W",
+      "W__t_V__W",
+      "Wj_____yW",
+      "W_______W",
+      "WWWWDWWWW"
     ],
     warps: {
-      "4,8": { map: "town", x: 3, y: 9, dir: "down" },
-      "5,8": { map: "town", x: 4, y: 9, dir: "down" }
+      "4,8": { map: "town", x: 3, y: 9, dir: "down" }
     }
   },
   gas: {
@@ -1962,31 +2473,30 @@ const MAPS = {
     grid: [
       "KKxxxKKKKK",
       "KlllllMllK",
-      "KlllllMllK",
+      "KillllMllK",
       "KlllllMllK",
       "KllmmlllJK",
       "KllllllllK",
       "KllmmllllK",
       "KllllllllK",
-      "KKKKDDKKKK"
+      "KvvvvKDKKK"
     ],
     warps: {
-      "4,8": { map: "town", x: 13, y: 9, dir: "down" },
-      "5,8": { map: "town", x: 14, y: 9, dir: "down" }
+      "6,8": { map: "town", x: 15, y: 9, dir: "down" }
     }
   },
   casino1: {
     name: "CASINO 1F", indoor: true, floor: 1, w: 12, h: 10,
     grid: [
-      "QQQQQEQQQQQQ",
-      "QX$XXXXXyX1Q",
-      "QX$XXX8XXX1Q",
+      "QQQQQEEQQQQQ",
+      "Qy$$XXXXXXyQ",
       "QXXXXXXXXXXQ",
-      "QXX2XXXX3XXQ",
-      "QXXXXXXXXXXQ",
-      "QXX2XXXX3XXQ",
-      "QXyXXXXXXyXQ",
-      "QXXXXXXXXXXQ",
+      "Q1X2XXXX2X1Q",
+      "Q1XXXXXXXX1Q",
+      "Q1X2XXXX2X1Q",
+      "Q1XXXXXXXX1Q",
+      "Q1X8XXXX3X1Q",
+      "QXXXyXXyXXXQ",
       "QQQQQDDQQQQQ"
     ],
     warps: {
@@ -1997,14 +2507,14 @@ const MAPS = {
   casino2: {
     name: "CASINO 2F", indoor: true, floor: 2, w: 12, h: 10,
     grid: [
-      "QQQQQEQQQQQQ",
+      "QQQQQEEQQQQQ",
       "QX$XXXXXy14Q",
       "QX$XXX8X9XXQ",
       "QXX2XXXX5XXQ",
       "QXXXXXXXXXXQ",
       "QXX3XXXX5XXQ",
       "QXzXXXXXzXXQ",
-      "QXyXXXXXXyXQ",
+      "QXyXXXXXXXXQ",
       "QXXXXXXXXXXQ",
       "QQQQQQQQQQQQ"
     ],
@@ -2013,14 +2523,14 @@ const MAPS = {
   casino3: {
     name: "CASINO 3F", indoor: true, floor: 3, w: 12, h: 10,
     grid: [
-      "QQQQQEQQQQQQ",
+      "QQQQQEEQQQQQ",
       "QX$XXXXXy67Q",
       "QX$XXX8X9XXQ",
       "QXX2XXXX4XXQ",
       "QXX1XXXX5XXQ",
       "QXX3XXXX6XXQ",
-      "QXzXXXaXzXXQ",
-      "QXyXXXXX7yXQ",
+      "QXzXXXaXXXXQ",
+      "QXyXXXX7XXXQ",
       "QXXXXXXXXXXQ",
       "QQQQQQQQQQQQ"
     ],
@@ -2029,14 +2539,14 @@ const MAPS = {
   casino4: {
     name: "PENTHOUSE", indoor: true, floor: 4, w: 12, h: 10,
     grid: [
-      "QQQOOEOOOQQQ",
+      "QQQOOEEOOQQQ",
       "QX$XXXXXy67Q",
       "QX$XXX8X9XXQ",
       "QXX2XXXX4XXQ",
       "QXX1XXXX5XXQ",
       "QXX3XXXX7XXQ",
-      "QXzXXXaXzXXQ",
-      "QXyXXXXXXyXQ",
+      "QXzXXXaXXXXQ",
+      "QXyXXXXXXXXQ",
       "QXXXXXXXXXXQ",
       "QQQQQQQQQQQQ"
     ],
@@ -2046,25 +2556,35 @@ const MAPS = {
 
 // Dynamic NPC instances per map
 const NPCS = [
-  // Town
-  { id: "hank", map: "town", x: 6, y: 6, dir: "down", kind: "hank", name: "HANK", wander: false },
-  { id: "sunny", map: "town", x: 15, y: 6, dir: "left", kind: "sunny", name: "SUNNY", wander: false },
-  // Home family
-  { id: "elena", map: "home", x: 5, y: 4, dir: "left", kind: "elena", name: "ELENA", wander: true, homeBounds: [3, 3, 6, 5], timer: 2.5 },
-  { id: "toby", map: "home", x: 6, y: 5, dir: "up", kind: "toby", name: "TOBY", wander: true, homeBounds: [3, 3, 7, 6], timer: 1.8 },
+  // Town (follow daily schedules on the path network: morning, midday, evening, night indoors)
+  { id: "hank", map: "town", x: 4, y: 9, dir: "down", kind: "hank", name: "HANK", wander: false, routine: "hank", timer: 2.5, target: null, indoorMap: "casino1" },
+  { id: "sunny", map: "town", x: 14, y: 10, dir: "left", kind: "sunny", name: "SUNNY", wander: false, routine: "sunny", timer: 3.1, target: null, indoorMap: "gas" },
+  // Home family (use kitchen, living rug, bookshelf, TV, PC naturally)
+  { id: "elena", map: "home", x: 6, y: 2, dir: "up", kind: "elena", name: "ELENA", wander: true, homeBounds: [1, 2, 7, 7], timer: 2.5,
+    spots: [{x:6,y:2,dir:"up"},{x:7,y:2,dir:"up"},{x:4,y:4,dir:"left"},{x:2,y:6,dir:"left"},{x:2,y:2,dir:"left"},{x:5,y:5,dir:"down"}] },
+  { id: "toby", map: "home", x: 4, y: 4, dir: "down", kind: "toby", name: "TOBY", wander: true, homeBounds: [1, 2, 7, 7], timer: 1.8,
+    spots: [{x:3,y:4,dir:"right"},{x:5,y:4,dir:"down"},{x:4,y:3,dir:"up"},{x:6,y:3,dir:"right"},{x:2,y:6,dir:"down"}] },
   // Gas Station
   { id: "rick", map: "gas", x: 7, y: 2, dir: "left", kind: "rick", name: "RICK", wander: false },
-  // Casino Cashiers & Patrons
-  { id: "cash1", map: "casino1", x: 1, y: 1, dir: "right", kind: "cashier", name: "MINA", floor: 1 },
-  { id: "pat1",  map: "casino1", x: 7, y: 4, dir: "right", kind: "patron", name: "ED", floor: 1 },
+  // Casino Cashiers, Dealers & Patrons (wander between games & runner, react with ! / ♪)
+  { id: "cash1", map: "casino1", x: 2, y: 1, dir: "down", kind: "cashier", name: "MINA", floor: 1 },
+  { id: "deal1l", map: "casino1", x: 3, y: 2, dir: "down", kind: "dealer", name: "LOU", floor: 1 },
+  { id: "deal1r", map: "casino1", x: 8, y: 2, dir: "down", kind: "dealer", name: "MAE", floor: 1 },
+  { id: "pat1",  map: "casino1", x: 9, y: 4, dir: "right", kind: "patron", name: "ED", floor: 1, wander: true, casinoPatron: true, homeBounds: [2, 2, 9, 8], timer: 2.2,
+    spots: [{x:2,y:4,dir:"left"},{x:2,y:6,dir:"left"},{x:9,y:4,dir:"right"},{x:9,y:6,dir:"right"},{x:6,y:4,dir:"down"},{x:5,y:6,dir:"up"}] },
+  { id: "pat1b", map: "casino1", x: 2, y: 6, dir: "left", kind: "patron", name: "SUE", floor: 1, wander: true, casinoPatron: true, homeBounds: [2, 2, 9, 8], timer: 2.9,
+    spots: [{x:2,y:3,dir:"left"},{x:2,y:5,dir:"left"},{x:9,y:3,dir:"right"},{x:9,y:7,dir:"right"},{x:4,y:7,dir:"left"},{x:7,y:7,dir:"right"}] },
   { id: "cash2", map: "casino2", x: 1, y: 1, dir: "right", kind: "cashier", name: "VAL", floor: 2 },
-  { id: "pat2",  map: "casino2", x: 4, y: 4, dir: "left", kind: "patron", name: "BEA", floor: 2 },
+  { id: "pat2",  map: "casino2", x: 4, y: 4, dir: "left", kind: "patron", name: "BEA", floor: 2, wander: true, casinoPatron: true, homeBounds: [4, 2, 10, 8], timer: 2.6,
+    spots: [{x:4,y:3,dir:"left"},{x:7,y:3,dir:"right"},{x:7,y:5,dir:"right"},{x:6,y:6,dir:"down"}] },
   { id: "cash3", map: "casino3", x: 1, y: 1, dir: "right", kind: "cashier", name: "REX", floor: 3 },
-  { id: "pat3",  map: "casino3", x: 7, y: 3, dir: "right", kind: "patron", name: "NORA", floor: 3 },
+  { id: "pat3",  map: "casino3", x: 7, y: 3, dir: "right", kind: "patron", name: "NORA", floor: 3, wander: true, casinoPatron: true, homeBounds: [4, 2, 10, 8], timer: 2.4,
+    spots: [{x:7,y:3,dir:"right"},{x:7,y:5,dir:"right"},{x:5,y:5,dir:"down"},{x:6,y:7,dir:"up"}] },
   { id: "cash4", map: "casino4", x: 1, y: 1, dir: "right", kind: "cashier", name: "IRIS", floor: 4 },
-  { id: "pat4",  map: "casino4", x: 7, y: 5, dir: "right", kind: "patron", name: "DANTE", floor: 4 },
+  { id: "pat4",  map: "casino4", x: 7, y: 5, dir: "right", kind: "patron", name: "DANTE", floor: 4, wander: true, casinoPatron: true, homeBounds: [4, 2, 10, 8], timer: 2.8,
+    spots: [{x:7,y:5,dir:"right"},{x:7,y:3,dir:"right"},{x:6,y:3,dir:"down"},{x:5,y:6,dir:"up"}] },
   // Billy Doyle ("The House") — appears only on highest unlocked floor
-  { id: "billy1", map: "casino1", x: 6, y: 5, dir: "down", kind: "billy", name: "BILLY", floor: 1 },
+  { id: "billy1", map: "casino1", x: 5, y: 2, dir: "down", kind: "billy", name: "BILLY", floor: 1 },
   { id: "billy2", map: "casino2", x: 6, y: 4, dir: "down", kind: "billy", name: "BILLY", floor: 2 },
   { id: "billy3", map: "casino3", x: 5, y: 4, dir: "down", kind: "billy", name: "BILLY", floor: 3 },
   { id: "billy4", map: "casino4", x: 5, y: 4, dir: "down", kind: "billy", name: "BILLY", floor: 4 }
@@ -2103,48 +2623,187 @@ function facingTile() {
 // Smooth step animation state
 const moveAnim = { active: false, t: 0, dur: 0.125, fx: 0, fy: 0, tx: 0, ty: 0, leg: 0 };
 
+function getRoutineGoal(n) {
+  const hr = Math.floor(((state.minute % 1440) + 1440) % 1440 / 60);
+  if (n.routine === "hank") {
+    if (hr >= 6 && hr < 10)  return { map: "town", x: 4, y: 9, dir: "down" };
+    if (hr >= 10 && hr < 17) return { map: "town", x: (hr % 2 === 0 ? 8 : 9), y: (hr % 2 === 0 ? 6 : 10), dir: "down" };
+    if (hr >= 17 && hr < 21) return { map: "town", x: 6, y: 4, dir: "up" };
+    return { map: "casino1", x: 6, y: 6, dir: "up", doorOut: { x: 5, y: 8 }, doorIn: { x: 8, y: 2 } };
+  }
+  if (n.routine === "sunny") {
+    if (hr >= 6 && hr < 10)  return { map: "town", x: 14, y: 10, dir: "left" };
+    if (hr >= 10 && hr < 17) return { map: "town", x: (hr % 2 === 0 ? 9 : 11), y: (hr % 2 === 0 ? 7 : 10), dir: "left" };
+    if (hr >= 17 && hr < 21) return { map: "town", x: 11, y: 4, dir: "left" };
+    return { map: "gas", x: 3, y: 5, dir: "up", doorOut: { x: 6, y: 7 }, doorIn: { x: 15, y: 8 } };
+  }
+  return null;
+}
+
+function stepNpcToward(n, tx, ty, allowDoorTiles) {
+  const isPlayerTile = (x, y) => (n.map === state.player.map && x === state.player.x && y === state.player.y) ||
+    (n.map === state.player.map && moveAnim.active && x === moveAnim.tx && y === moveAnim.ty);
+  const canStep = (nx, ny) => {
+    const t = getTileAt(n.map, nx, ny);
+    if (!allowDoorTiles && (t === "D" || t === "H" || t === "G" || t === "C")) return false;
+    if (allowDoorTiles && (t === "H" || t === "G" || t === "C" || t === "D")) {
+      return !isNpcAt(n.map, nx, ny, n.id) && !isPlayerTile(nx, ny);
+    }
+    if (SOLID_TILES.has(t)) return false;
+    if (isNpcAt(n.map, nx, ny, n.id)) return false;
+    if (isPlayerTile(nx, ny)) return false;
+    return true;
+  };
+  const dx = tx - n.x, dy = ty - n.y;
+  if (dx === 0 && dy === 0) return true;
+  // Weighted path search (tiny grid, max 280 tiles): strongly prefers town paths/plaza over grass
+  const mp = MAPS[n.map];
+  if (mp) {
+    const startKey = n.x + "," + n.y;
+    const goalKey = tx + "," + ty;
+    const dist = new Map([[startKey, 0]]);
+    const prev = new Map([[startKey, null]]);
+    const q = [[n.x, n.y, 0]];
+    let found = false;
+    while (q.length) {
+      let best = 0;
+      for (let i = 1; i < q.length; i++) if (q[i][2] < q[best][2]) best = i;
+      const [cx, cy, cd] = q.splice(best, 1)[0];
+      const ck = cx + "," + cy;
+      if (cd > (dist.get(ck) ?? Infinity)) continue;
+      if (cx === tx && cy === ty) { found = true; break; }
+      for (const [ox, oy] of [[1,0],[-1,0],[0,1],[0,-1]]) {
+        const nx = cx + ox, ny = cy + oy;
+        if (nx < 0 || ny < 0 || nx >= mp.w || ny >= mp.h) continue;
+        const k = nx + "," + ny;
+        if (k !== goalKey && !canStep(nx, ny)) continue;
+        const nt = mp.grid[ny][nx];
+        const stepCost = (n.map === "town" && nt !== "," && nt !== "p" && nt !== "R") ? 6 : 1;
+        const nd = cd + stepCost;
+        if (nd < (dist.get(k) ?? Infinity)) {
+          dist.set(k, nd);
+          prev.set(k, [cx, cy]);
+          q.push([nx, ny, nd]);
+        }
+      }
+    }
+    if (found) {
+      let cur = [tx, ty];
+      while (true) {
+        const p = prev.get(cur[0] + "," + cur[1]);
+        if (!p) break;
+        if (p[0] === n.x && p[1] === n.y) {
+          if (canStep(cur[0], cur[1])) {
+            const ox = cur[0] - n.x, oy = cur[1] - n.y;
+            n.dir = ox > 0 ? "right" : ox < 0 ? "left" : oy > 0 ? "down" : "up";
+            n.x = cur[0]; n.y = cur[1];
+            n.stepFrame = ((n.stepFrame || 0) + 1) % 3;
+            return n.x === tx && n.y === ty;
+          }
+          break;
+        }
+        cur = p;
+      }
+    }
+  }
+  return false;
+}
+
 function updateNpcWander(dt) {
-  if (activeNpcApproach) return;
+  if (activeNpcApproach || activeApproach || scene !== "overworld" || dlgActive() || choiceActive()) return;
   for (const n of NPCS) {
-    if (!n.wander || n.map !== state.player.map || !npcVisible(n)) continue;
+    if (n.alertTimer > 0) n.alertTimer = Math.max(0, n.alertTimer - dt);
+    if (n.bubbleTimer > 0) n.bubbleTimer = Math.max(0, n.bubbleTimer - dt);
+    if (!npcVisible(n)) continue;
+
+    // 1) Daily routine town NPCs (hank, sunny) — walk between town zones & indoors via doors
+    if (n.routine) {
+      n.timer = (n.timer || 1) - dt;
+      if (n.timer <= 0) {
+        n.timer = 0.72 + Math.random() * 0.45;
+        const goal = getRoutineGoal(n);
+        if (!goal) continue;
+        // If NPC is on the wrong map, walk to appropriate door tile first then enter/exit
+        if (n.map !== goal.map) {
+          if (n.map === "town") {
+            const door = goal.map === "gas" ? { x: 15, y: 8 } : { x: 8, y: 2 };
+            const approach = { x: door.x, y: door.y + 1 };
+            if (n.x === approach.x && n.y === approach.y) {
+              if (goal.map === "gas" && !isNpcAt("gas", 6, 7, n.id)) { n.map = "gas"; n.x = 6; n.y = 7; n.dir = "up"; }
+              else if (goal.map === "casino1" && !isNpcAt("casino1", 5, 8, n.id)) { n.map = "casino1"; n.x = 5; n.y = 8; n.dir = "up"; }
+            } else {
+              stepNpcToward(n, approach.x, approach.y, false);
+            }
+          } else {
+            const exit = n.map === "gas" ? { x: 6, y: 7 } : { x: 5, y: 8 };
+            if (n.x === exit.x && n.y === exit.y) {
+              const out = n.map === "gas" ? { x: 15, y: 9 } : { x: 8, y: 3 };
+              if (!isNpcAt("town", out.x, out.y, n.id) && !(state.player.map === "town" && state.player.x === out.x && state.player.y === out.y)) {
+                n.map = "town"; n.x = out.x; n.y = out.y; n.dir = "down";
+              }
+            } else {
+              stepNpcToward(n, exit.x, exit.y, false);
+            }
+          }
+          continue;
+        }
+        // Step aside if standing directly in front of a door
+        const curDoorTile = (n.map === "town" && ((n.x === 3 && n.y === 9) || (n.x === 15 && n.y === 9) || (n.x === 8 && n.y === 3) || (n.x === 9 && n.y === 3))) ||
+          (n.map === "gas" && n.x === 6 && n.y === 7) || (n.map === "casino1" && (n.x === 5 || n.x === 6) && n.y === 8);
+        if (curDoorTile) {
+          stepNpcToward(n, goal.x, goal.y, false);
+          continue;
+        }
+        if (n.x === goal.x && n.y === goal.y) {
+          n.dir = goal.dir;
+          n.stepFrame = 0;
+          n.timer = 2.6 + Math.random() * 2.5;
+        } else {
+          stepNpcToward(n, goal.x, goal.y, false);
+        }
+      }
+      continue;
+    }
+
+    // 2) Home family & casino patrons
+    if (!n.wander || n.map !== state.player.map) continue;
     n.timer -= dt;
     if (n.timer <= 0) {
-      n.timer = 1.8 + Math.random() * 2.4;
-      const [bx0, by0, bx1, by1] = n.homeBounds;
-      const canStep = (nx, ny) => (
-        getTileAt(n.map, nx, ny) !== "D" &&
-        !isBlocked(n.map, nx, ny, false) &&
-        !(nx === state.player.x && ny === state.player.y) &&
-        !(moveAnim.active && nx === moveAnim.tx && ny === moveAnim.ty)
-      );
-      // Gently drift back toward homeBounds if NPC walked over to the door
-      if (n.x < bx0 || n.x > bx1 || n.y < by0 || n.y > by1) {
-        const cx = Math.round((bx0 + bx1) / 2);
-        const cy = Math.round((by0 + by1) / 2);
-        const dx = cx - n.x, dy = cy - n.y;
-        const stepX = dx === 0 ? 0 : Math.sign(dx);
-        const stepY = dy === 0 ? 0 : Math.sign(dy);
-        const opts = Math.abs(dy) >= Math.abs(dx)
-          ? [[0, stepY], [stepX, 0]]
-          : [[stepX, 0], [0, stepY]];
-        for (const [ox, oy] of opts) {
-          if (ox === 0 && oy === 0) continue;
-          const nx = n.x + ox, ny = n.y + oy;
-          if (canStep(nx, ny)) {
-            n.dir = ox > 0 ? "right" : ox < 0 ? "left" : oy > 0 ? "down" : "up";
-            n.x = nx; n.y = ny;
-            break;
+      if (n.spots && n.spots.length && (!n.target || (n.x === n.target.x && n.y === n.target.y))) {
+        if (n.target && n.x === n.target.x && n.y === n.target.y) {
+          n.dir = n.target.dir;
+          n.stepFrame = 0;
+          // Occasional happy note near slots/games for casino patrons
+          if (n.casinoPatron && Math.random() < 0.25) {
+            n.bubbleKind = "note";
+            n.bubbleTimer = 1.4;
           }
+        }
+        n.timer = n.casinoPatron ? (2.2 + Math.random() * 2.8) : (2.6 + Math.random() * 3.0);
+        if (Math.random() < 0.65) {
+          n.target = n.spots[Math.floor(Math.random() * n.spots.length)];
         }
         continue;
       }
+      if (n.target) {
+        n.timer = 0.68 + Math.random() * 0.35;
+        const arrived = stepNpcToward(n, n.target.x, n.target.y, false);
+        if (arrived) {
+          n.dir = n.target.dir;
+          n.stepFrame = 0;
+          n.timer = 2.5 + Math.random() * 2.8;
+        }
+        continue;
+      }
+      n.timer = 1.8 + Math.random() * 2.4;
+      const [bx0, by0, bx1, by1] = n.homeBounds;
       const dirs = ["up","down","left","right"];
       const d = dirs[Math.floor(Math.random() * 4)];
       n.dir = d;
       if (Math.random() < 0.65) {
         let nx = n.x + (d === "right" ? 1 : d === "left" ? -1 : 0);
         let ny = n.y + (d === "down" ? 1 : d === "up" ? -1 : 0);
-        if (nx >= bx0 && nx <= bx1 && ny >= by0 && ny <= by1 && canStep(nx, ny)) {
+        if (nx >= bx0 && nx <= bx1 && ny >= by0 && ny <= by1 && getTileAt(n.map, nx, ny) !== "D" && !isBlocked(n.map, nx, ny, false)) {
           n.x = nx; n.y = ny;
         }
       }
@@ -2348,6 +3007,25 @@ function getNpcLines(n) {
       { s: "TOBY", t: "Mom says the casino has giant sparkly lights." }
     ][state.day % 2];
   }
+  const wth = state.weather || "clear";
+  if (n.id === "hank" && (wth === "rain" || wth === "storm") && state.day % 2 === 1) {
+    return { s: "HANK", t: wth === "storm" ? "Nasty thunder tonight. Casino roof's the driest spot." : "Rain makes the marquee gleam. Watch your step on the bricks." };
+  }
+  if (n.id === "sunny" && wth === "rain") {
+    return { s: "SUNNY", t: "Good thing I grabbed my umbrella! Rain keeps the pond full." };
+  }
+  if (n.id === "sunny" && wth === "storm") {
+    return { s: "SUNNY", t: "Crazy storm out there! Quick-Stop's awning barely helps." };
+  }
+  if (n.id === "elena" && (wth === "rain" || wth === "storm") && state.day % 2 === 0) {
+    return { s: "ELENA", t: wth === "storm" ? "Hear that thunder? Stay safe out there tonight." : "Rainy day... good time to check the home PC." };
+  }
+  if (n.id === "toby" && wth === "storm") {
+    return { s: "TOBY", t: "The thunder rattled the window! Glad you're here." };
+  }
+  if (n.id === "rick" && (wth === "rain" || wth === "storm")) {
+    return { s: "RICK", t: "Rainy shifts mean hot coffee moves twice as fast." };
+  }
   if (n.id === "hank") {
     if (state.day % 3 === 0) return { s: "HANK", t: paceLine };
     if (pct >= 0.75) return { s: "HANK", t: "The whole town is talking about your comeback!" };
@@ -2359,6 +3037,7 @@ function getNpcLines(n) {
   }
   if (n.id === "sunny") {
     if (state.day % 3 === 1) return { s: "SUNNY", t: paceLine };
+    if (wth === "cloudy") return { s: "SUNNY", t: "Overcast skies today. Feels like a casino kind of mood." };
     return [
       { s: "SUNNY", t: "The Casino never closes. Good luck in there!" },
       { s: "SUNNY", t: "Home PC lets you learn skills and pay debt." }
@@ -2627,6 +3306,7 @@ function advanceToNextDay(passedOut) {
   state.minute = START_MINUTE;
   state.shiftsToday = 0;
   state.graveShiftBoughtToday = 0;
+  state.shopBoughtToday = {};
   state.tiredWarned = false;
 
   // Expire daily temporary effects (inventory & Coffin Keychain timer DO NOT expire at sleep!)
@@ -2662,6 +3342,7 @@ function advanceToNextDay(passedOut) {
   }
   state.energy = sleptOnCouch ? Math.round(getMaxEnergy() * 0.8) : getMaxEnergy();
   state.stats.daysSurvived = state.day;
+  state.weather = rollWeather();
   generateDailyRequest();
 
   // Queue Days 10/20 Collector at the doorstep, or roll today's random event (only body events show on waking!)
@@ -2711,6 +3392,14 @@ function recordGameResult(bet, totalPayout, isWinBonusEligible) {
     sfx("win");
   } else if (payout < bet) {
     sfx("lose");
+  }
+  // Nearby casino patrons react to player wins with "!" or "♪"
+  if (payout > bet && state.player.map.startsWith("casino")) {
+    const pat = NPCS.find(n => n.map === state.player.map && n.casinoPatron && npcVisible(n));
+    if (pat) {
+      pat.bubbleKind = payout >= bet * 5 ? "alert" : "note";
+      pat.bubbleTimer = 2.2;
+    }
   }
   saveGame();
   return payout;
@@ -2790,6 +3479,53 @@ function interact() {
 // ============================================================================
 // 7. OVERWORLD RENDERER, HUD & ALL MENU SCENES
 // ============================================================================
+// Tiny pixel umbrella drawn above outdoor NPCs during rain/storm
+function drawUmbrella(cx, cy, color) {
+  ctx.fillStyle = "#181820";
+  ctx.fillRect(cx + 2, cy - 5, 12, 2);
+  ctx.fillRect(cx + 4, cy - 7, 8, 2);
+  ctx.fillRect(cx + 1, cy - 3, 14, 2);
+  ctx.fillStyle = color;
+  ctx.fillRect(cx + 2, cy - 4, 12, 2);
+  ctx.fillRect(cx + 5, cy - 6, 6, 2);
+  ctx.fillStyle = "#f4f4ee";
+  ctx.fillRect(cx + 4, cy - 4, 2, 1);
+  ctx.fillRect(cx + 10, cy - 4, 2, 1);
+  ctx.fillStyle = "#483828";
+  ctx.fillRect(cx + 7, cy - 1, 2, 4);
+}
+
+// Grand bold marquee text ("CASINO") using crisp 4x6 block pixel glyphs
+function drawMarqueeCasino(cx, topY, color, shadowColor) {
+  const glyphs = {
+    C: ["0111","1000","1000","1000","1000","0111"],
+    A: ["0110","1001","1001","1111","1001","1001"],
+    S: ["0111","1000","0110","0001","0001","1110"],
+    I: ["111","010","010","010","010","111"],
+    N: ["1001","1101","1011","1001","1001","1001"],
+    O: ["0110","1001","1001","1001","1001","0110"]
+  };
+  const word = "CASINO";
+  let w = 0;
+  for (let i = 0; i < word.length; i++) w += glyphs[word[i]][0].length * 2 + 2;
+  w -= 2;
+  let gx = Math.round(cx - w / 2);
+  for (let i = 0; i < word.length; i++) {
+    const g = glyphs[word[i]];
+    for (let ry = 0; ry < g.length; ry++) {
+      for (let rx = 0; rx < g[ry].length; rx++) {
+        if (g[ry][rx] === "1") {
+          ctx.fillStyle = shadowColor;
+          ctx.fillRect(gx + rx * 2 + 1, topY + ry * 2 + 1, 2, 2);
+          ctx.fillStyle = color;
+          ctx.fillRect(gx + rx * 2, topY + ry * 2, 2, 2);
+        }
+      }
+    }
+    gx += g[0].length * 2 + 2;
+  }
+}
+
 function drawMapScene(mapId, camOverrideX, camOverrideY, hidePlayer) {
   const m = MAPS[mapId];
   let px = state.player.x * TILE;
@@ -2809,6 +3545,12 @@ function drawMapScene(mapId, camOverrideX, camOverrideY, hidePlayer) {
   else camY = clamp(camY, 0, m.h * TILE - H);
   camX = Math.round(camX); camY = Math.round(camY);
 
+  const per = getTimePeriod(state.minute);
+  const wth = state.weather || "clear";
+  const wet = wth === "rain" || wth === "storm";
+  const duskOrNight = per === "night" || per === "evening";
+  const steady = !!(state.settings && state.settings.reduceFlash);
+
   ctx.fillStyle = "#08080c";
   ctx.fillRect(0, 0, W, H);
   const c0 = Math.max(0, Math.floor(camX / TILE));
@@ -2817,14 +3559,131 @@ function drawMapScene(mapId, camOverrideX, camOverrideY, hidePlayer) {
   const r1 = Math.min(m.h - 1, Math.ceil((camY + H) / TILE));
   for (let r = r0; r <= r1; r++) {
     for (let c = c0; c <= c1; c++) {
-      drawTile(m.grid[r][c], c * TILE - camX, r * TILE - camY, mapId);
+      drawTile(m.grid[r][c], c * TILE - camX, r * TILE - camY, mapId, c, r);
     }
   }
-  // Subtle building labels in town
+
+  // --- TOWN OVERLAYS: Marquee, Gas Band, Price Pole, Parked Car, Mailbox, Smoke ---
   if (mapId === "town") {
-    drawTextShadow("CASINO", 9.5 * TILE - camX, 0.25 * TILE - camY + 3, "#ffe868", "#181020", "center");
-    drawTextShadow("HOME", 3.9 * TILE - camX, 7.1 * TILE - camY, "#f8f8f0", "#182848", "center");
-    drawTextShadow("GAS", 14 * TILE - camX, 7.1 * TILE - camY, "#f8f8f0", "#781818", "center");
+    // Subtle rain puddles & shimmer across brick paths & plaza
+    if (wet) {
+      const psh = steady ? 0 : Math.floor(globalTime * 5) % 3;
+      const puddles = [[8,5],[9,7],[6,10],[10,10],[6,3],[11,3],[13,9]];
+      for (let i = 0; i < puddles.length; i++) {
+        const [pc, pr] = puddles[i];
+        const rx = pc * TILE - camX + 3, ry = pr * TILE - camY + 5;
+        ctx.fillStyle = "rgba(85,125,180,0.42)";
+        ctx.fillRect(rx, ry, 10, 5);
+        if (!steady && ((psh + i) % 3 === 0)) {
+          ctx.fillStyle = "rgba(210,235,255,0.6)";
+          ctx.fillRect(rx + 2, ry + 1, 2, 1);
+          ctx.fillRect(rx + 6, ry + 3, 2, 1);
+        }
+      }
+      // Wet marquee reflection pool over plaza red carpet
+      const mrY = 3 * TILE - camY;
+      const reflAlpha = duskOrNight ? 0.24 : 0.14;
+      ctx.fillStyle = "rgba(255,195,70," + reflAlpha + ")";
+      ctx.fillRect(7 * TILE - camX, mrY, 5 * TILE, 2 * TILE);
+      if (!steady) {
+        ctx.fillStyle = "rgba(255,95,85,0.16)";
+        ctx.fillRect(7.5 * TILE - camX + (Math.floor(globalTime * 4) % 2), mrY + 4, 4 * TILE, 4);
+      }
+    }
+
+    // House mailbox on grass immediately beside front porch (never in path!)
+    const mbx = Math.round(2.15 * TILE - camX);
+    const mby = Math.round(8.85 * TILE - camY);
+    ctx.fillStyle = "rgba(12,12,20,0.32)"; ctx.fillRect(mbx + 1, mby + 11, 7, 2);
+    ctx.fillStyle = "#5c3c22"; ctx.fillRect(mbx + 3, mby + 5, 2, 7);
+    ctx.fillStyle = "#b8282c"; ctx.fillRect(mbx + 1, mby + 1, 7, 5);
+    ctx.fillStyle = "#e05048"; ctx.fillRect(mbx + 2, mby + 2, 5, 2);
+    ctx.fillStyle = "#f8d858"; ctx.fillRect(mbx + 6, mby + 2, 1, 2);
+
+    // Gas Station readable "GAS" on solid white sign band
+    const gasCx = Math.round(14 * TILE - camX);
+    const gasBandY = Math.round(7 * TILE + 5 - camY);
+    drawText("GAS", gasCx, gasBandY, "#b01820", "center");
+
+    // Tall GAS price sign pole on right side of forecourt
+    const poleX = Math.round(17.55 * TILE - camX);
+    const poleY = Math.round(7.45 * TILE - camY);
+    ctx.fillStyle = "rgba(12,12,20,0.3)"; ctx.fillRect(poleX + 2, poleY + 28, 7, 3);
+    ctx.fillStyle = "#484c56"; ctx.fillRect(poleX + 4, poleY + 13, 3, 16);
+    ctx.fillStyle = "#181820"; ctx.fillRect(poleX - 1, poleY - 1, 13, 15);
+    ctx.fillStyle = "#f4f4ee"; ctx.fillRect(poleX, poleY, 11, 13);
+    ctx.fillStyle = "#c82428"; ctx.fillRect(poleX, poleY, 11, 5);
+    ctx.fillStyle = "#f8f8f0";
+    ctx.fillRect(poleX + 2, poleY + 2, 2, 2);
+    ctx.fillRect(poleX + 5, poleY + 2, 2, 2);
+    ctx.fillRect(poleX + 8, poleY + 2, 2, 2);
+    ctx.fillStyle = "#283040";
+    ctx.fillRect(poleX + 2, poleY + 7, 7, 1);
+    ctx.fillRect(poleX + 2, poleY + 10, 6, 1);
+
+    // Occasional parked retro sedan tucked neatly on the east grass shoulder (never blocks path)
+    if (state.day % 2 === 0) {
+      const carX = Math.round(17.3 * TILE - camX);
+      const carY = Math.round(9.35 * TILE - camY);
+      ctx.fillStyle = "rgba(12,12,20,0.35)"; ctx.fillRect(carX + 1, carY + 9, 17, 3);
+      ctx.fillStyle = "#181820"; ctx.fillRect(carX + 2, carY + 7, 4, 3); ctx.fillRect(carX + 12, carY + 7, 4, 3);
+      ctx.fillStyle = "#2858a0"; ctx.fillRect(carX, carY + 3, 18, 5);
+      ctx.fillStyle = "#487cd0"; ctx.fillRect(carX + 3, carY, 12, 4);
+      ctx.fillStyle = "#a8d8f8"; ctx.fillRect(carX + 5, carY + 1, 8, 2);
+      ctx.fillStyle = "#ffe880"; ctx.fillRect(carX, carY + 5, 2, 2);
+      ctx.fillStyle = "#e03838"; ctx.fillRect(carX + 16, carY + 5, 2, 2);
+    }
+
+    // Grand central CASINO marquee (honest GBC arched board + chasing bulbs!)
+    const mqX = Math.round(6 * TILE - camX);
+    const mqY = Math.round(0.18 * TILE - camY);
+    const mqW = 7 * TILE;
+    const mqH = 26;
+    // Outer gold frame + shadow
+    ctx.fillStyle = "rgba(10,6,16,0.45)";
+    ctx.fillRect(mqX + 2, mqY + 3, mqW, mqH);
+    ctx.fillStyle = "#f0c848";
+    ctx.fillRect(mqX, mqY + 2, mqW, mqH - 2);
+    ctx.fillRect(mqX + 10, mqY, mqW - 20, 4);
+    ctx.fillStyle = "#3a0e22";
+    ctx.fillRect(mqX + 3, mqY + 5, mqW - 6, mqH - 8);
+    ctx.fillRect(mqX + 13, mqY + 2, mqW - 26, 4);
+    // Bold glowing "CASINO" lettering
+    const textCol = duskOrNight ? (steady ? "#ffe878" : (Math.floor(globalTime * 4) % 2 === 0 ? "#fff8b0" : "#ffd850")) : "#ffe868";
+    drawMarqueeCasino(mqX + mqW / 2, mqY + 8, textCol, "#981c28");
+    // Cascading chasing gold/red/white bulbs around border
+    const bulbColors = ["#ffe868", "#ff4848", "#fff8f0"];
+    const chase = steady ? 0 : Math.floor(globalTime * 8);
+    let bIdx = 0;
+    for (let bx = mqX + 2; bx <= mqX + mqW - 4; bx += 5) {
+      const col = bulbColors[(bIdx + chase) % 3];
+      ctx.fillStyle = steady ? "#ffe868" : col;
+      ctx.fillRect(bx, mqY + 3, 2, 2);
+      ctx.fillRect(bx, mqY + mqH - 3, 2, 2);
+      bIdx++;
+    }
+    for (let by = mqY + 6; by < mqY + mqH - 4; by += 5) {
+      ctx.fillStyle = steady ? "#ffe868" : bulbColors[(bIdx + chase) % 3];
+      ctx.fillRect(mqX + 1, by, 2, 2);
+      ctx.fillRect(mqX + mqW - 3, by, 2, 2);
+      bIdx++;
+    }
+  }
+
+  // --- INTERIOR IN-WORLD SIGNAGE ---
+  if (mapId === "gas") {
+    drawTextShadow("SHOP", Math.round(6.6 * TILE - camX), Math.round(0.2 * TILE - camY), "#f8f8f0", "#a01820", "center");
+  } else if (m.floor) {
+    // Wall-mounted brass CASHIER plaque (aligned with counter per floor)
+    const cashX = m.floor === 1 ? 2 * TILE - camX : 1 * TILE - camX - 2;
+    ctx.fillStyle = "#28141c"; ctx.fillRect(cashX, 2 - camY, 36, 9);
+    ctx.fillStyle = "#e0b848"; ctx.fillRect(cashX, 1 - camY, 36, 1); ctx.fillRect(cashX, 11 - camY, 36, 1);
+    drawText("CASHIER", cashX + 18, 4 - camY, "#ffe478", "center");
+    // Small wall-mounted floor plaque centered above elevator
+    const elX = 6 * TILE - 8 - camX, elY = 1 - camY;
+    ctx.fillStyle = "#181420"; ctx.fillRect(elX, elY, 16, 8);
+    ctx.fillStyle = "#e0b848"; ctx.fillRect(elX, elY, 16, 1); ctx.fillRect(elX, elY + 7, 16, 1);
+    drawText(m.floor + "F", elX + 8, elY + 2, FLOORS[m.floor].accent, "center");
   }
 
   // Sort characters by Y for authentic GBC overlap
@@ -2834,13 +3693,33 @@ function drawMapScene(mapId, camOverrideX, camOverrideY, hidePlayer) {
       const nx = n.drawX !== undefined ? n.drawX : n.x * TILE;
       const ny = n.drawY !== undefined ? n.drawY : n.y * TILE;
       actors.push({ y: ny, draw: () => {
+        if (n.id === "cash1" && mapId === "casino1") {
+          drawCharacter(nx + 8 - camX, ny - 5 - camY, n.kind, n.dir, 0, n.floor);
+          // Redraw oak counter front lip so MINA stands cleanly behind the desk
+          const cx = 2 * TILE - camX, cy = 1 * TILE - camY;
+          ctx.fillStyle = "#a87038"; ctx.fillRect(cx, cy + 5, 32, 2);
+          ctx.fillStyle = "#6e421e"; ctx.fillRect(cx, cy + 7, 32, 6);
+          ctx.fillStyle = "#e0b848"; ctx.fillRect(cx, cy + 12, 32, 1);
+          return;
+        }
         drawCharacter(nx - camX, ny - camY, n.kind, n.dir, n.stepFrame || 0, n.floor);
-        if (n.alertTimer > 0) {
+        // Cute pixel umbrellas for outdoor NPCs in rain/storm
+        if (mapId === "town" && wet) {
+          const uCol = n.id === "sunny" ? "#f06890" : "#3878b8";
+          drawUmbrella(Math.round(nx - camX), Math.round(ny - camY), uCol);
+        }
+        if (n.alertTimer > 0 || (n.bubbleTimer > 0 && n.bubbleKind === "alert")) {
           const bx = Math.round(nx - camX + 3);
-          const by = Math.round(ny - camY - 12);
+          const by = Math.round(ny - camY - (mapId === "town" && wet ? 18 : 12));
           ctx.fillStyle = "#181820"; ctx.fillRect(bx, by, 10, 11);
           ctx.fillStyle = "#f8f8f0"; ctx.fillRect(bx + 1, by + 1, 8, 9);
           drawText("!", bx + 3, by + 3, "#c82028");
+        } else if (n.bubbleTimer > 0 && n.bubbleKind === "note") {
+          const bx = Math.round(nx - camX + 3);
+          const by = Math.round(ny - camY - 12);
+          ctx.fillStyle = "#181820"; ctx.fillRect(bx, by, 10, 11);
+          ctx.fillStyle = "#fff8dc"; ctx.fillRect(bx + 1, by + 1, 8, 9);
+          drawText("\u266A", bx + 2, by + 3, "#d08810");
         }
       }});
     }
@@ -2853,9 +3732,10 @@ function drawMapScene(mapId, camOverrideX, camOverrideY, hidePlayer) {
     const ey = eventActor.drawY !== undefined ? eventActor.drawY : eventActor.y * TILE;
     actors.push({ y: ey, draw: () => {
       drawCharacter(ex - camX, ey - camY, eventActor.kind, eventActor.dir, eventActor.stepFrame || 0, eventActor.floor || 1);
+      if (mapId === "town" && wet) drawUmbrella(Math.round(ex - camX), Math.round(ey - camY), "#6858a8");
       if (eventActor.alertTimer > 0) {
         const bx = Math.round(ex - camX + 3);
-        const by = Math.round(ey - camY - 12);
+        const by = Math.round(ey - camY - (mapId === "town" && wet ? 18 : 12));
         ctx.fillStyle = "#181820"; ctx.fillRect(bx, by, 10, 11);
         ctx.fillStyle = "#f8f8f0"; ctx.fillRect(bx + 1, by + 1, 8, 9);
         drawText("!", bx + 3, by + 3, "#c82028");
@@ -2868,25 +3748,57 @@ function drawMapScene(mapId, camOverrideX, camOverrideY, hidePlayer) {
   actors.sort((a, b) => a.y - b.y);
   for (const a of actors) a.draw();
 
-  // Day/night tint
+  // Gentle chimney smoke puffs on the house roof
+  if (mapId === "town") {
+    const chX = 4 * TILE + 11 - camX;
+    const chY = 7 * TILE - 1 - camY;
+    for (let i = 0; i < 3; i++) {
+      const t = steady ? (i * 0.33) : ((globalTime * 0.55 + i * 0.33) % 1);
+      const sx = Math.round(chX + t * 8 + Math.sin(t * 6) * 1.5);
+      const sy = Math.round(chY - t * 14);
+      const alpha = (1 - t) * 0.55;
+      ctx.fillStyle = "rgba(235,235,240," + alpha.toFixed(2) + ")";
+      ctx.fillRect(sx, sy, 3 + Math.floor(t * 2), 3 + Math.floor(t * 2));
+    }
+  }
+
+  // Day/night + weather tint
   applyDayNightTint(m.indoor, mapId === "casino4");
 
-  // Warm lamp glows at night/evening in town
-  const per = getTimePeriod(state.minute);
-  if (mapId === "town" && (per === "night" || per === "evening")) {
+  // Warm lamp glows & marquee light spill in town at evening/night/rain
+  if (mapId === "town" && (duskOrNight || wet)) {
+    // Marquee light spill onto casino plaza
+    ctx.fillStyle = "rgba(255,210,100," + (duskOrNight ? 0.18 : 0.08) + ")";
+    ctx.fillRect(5 * TILE - camX, 1.5 * TILE - camY, 9 * TILE, 2.8 * TILE);
     for (let r = r0; r <= r1; r++) {
       for (let c = c0; c <= c1; c++) {
         if (m.grid[r][c] === "L") {
           const lx = c * TILE + 8 - camX, ly = r * TILE + 3 - camY;
           ctx.fillStyle = "rgba(255,220,110,0.22)";
           ctx.fillRect(lx - 14, ly - 10, 28, 28);
-          ctx.fillStyle = "rgba(255,240,160,0.25)";
+          ctx.fillStyle = "rgba(255,242,165,0.26)";
           ctx.fillRect(lx - 7, ly - 5, 14, 14);
         } else if (m.grid[r][c] === "k") {
-          ctx.fillStyle = "rgba(255,205,80,0.12)";
+          ctx.fillStyle = "rgba(255,205,80,0.10)";
           ctx.fillRect(c * TILE - camX, r * TILE - camY, 16, 16);
         }
       }
+    }
+  }
+
+  // Outdoor Rain & Storm streaks + lightning flash (disabled when reduceFlash is on)
+  if (!m.indoor && wet) {
+    const count = wth === "storm" ? rainDrops.length : 28;
+    ctx.fillStyle = wth === "storm" ? "rgba(195,215,248,0.58)" : "rgba(180,210,245,0.48)";
+    for (let i = 0; i < count; i++) {
+      const dr = rainDrops[i];
+      ctx.fillRect(Math.round(dr.x), Math.round(dr.y), 1, dr.len);
+      if (wth === "storm") ctx.fillRect(Math.round(dr.x) - 1, Math.round(dr.y) + dr.len - 2, 1, 2);
+    }
+    if (wth === "storm" && lightningTimer > 0 && !steady) {
+      const a = clamp(lightningTimer / 0.16, 0, 1) * 0.55;
+      ctx.fillStyle = "rgba(240,248,255," + a.toFixed(2) + ")";
+      ctx.fillRect(0, 0, W, H);
     }
   }
 }
@@ -2908,13 +3820,6 @@ function drawOverworldHUD() {
   drawText("E", 100, 4, "#f8f8f0");
   drawBar(106, 4, 34, 6, frac, eCol, "#2c2c38");
   drawText(Math.ceil(state.energy), 158, 4, "#f8f8f0", "right");
-  // Subtle casino floor badge below top-right? No clutter — just map name on transition or tiny corner when moving inside casino
-  const m = MAPS[state.player.map];
-  if (m.floor && !dlgActive() && !choiceActive()) {
-    ctx.fillStyle = "rgba(16,16,24,0.72)";
-    ctx.fillRect(2, 16, 52, 8);
-    drawText(m.floor + "F " + FLOORS[m.floor].name.slice(0,6), 4, 17, FLOORS[m.floor].accent);
-  }
 }
 
 // --- TITLE SCREEN ---
@@ -3073,10 +3978,13 @@ function drawStartMenu() {
   drawText("FL:" + ps, 8, 58, "#986810");
   drawText(pace.daysLeft === 0 ? "LAST" : pace.daysLeft + "DL", 83, 58, "#505060", "right");
 
-  // Debt bar + Pace status
+  // Debt bar + Pace status + Weather
   const pct = Math.floor(pace.paidPct);
   drawBar(8, 67, 75, 5, pace.paidPct / 100, "#28a858", "#d0d0d8");
   drawText(pct + "% PAID", 8, 74, "#505060");
+  const wth = (state.weather || "clear").toUpperCase();
+  const wCol = wth === "STORM" ? "#6830a0" : wth === "RAIN" ? "#2858a8" : wth === "CLOUDY" ? "#586070" : "#b87810";
+  drawText(wth, 83, 74, wCol, "right");
   drawText(pace.status, 8, 82, pace.color);
 
   // Active temporary / permanent effects
@@ -3369,7 +4277,7 @@ function openElevator() {
 // --- GAS STATION COUNTER, SHOP & ITEMS ---
 const SHOP_ITEMS = [
   { id: "onTheHouse",       name: "ON THE HOUSE",       shortName: "ON THE HOUSE",  kind: "consumable", invKey: "onTheHouse",     activeKey: "onTheHouseActive",      scalePct: 0.30, desc: "Next game FREE at floor max bet." },
-  { id: "graveShift",       name: "GRAVE SHIFT",        shortName: "GRAVE SHIFT",   kind: "instant",    price: 15,                                                     desc: "Restores +30 Energy (max 3/day)." },
+  { id: "graveShift",       name: "GRAVE SHIFT",        shortName: "GRAVE SHIFT",   kind: "instant",    price: 15,                                                     desc: "Restores +30 Energy (1/day)." },
   { id: "doubleDownCola",   name: "DOUBLE DOWN COLA",   shortName: "DBL DOWN COLA", kind: "consumable", invKey: "doubleDownCola", activeKey: "doubleDownActive",      scalePct: 0.20, desc: "First win pays 2x (exp. at sleep)." },
   { id: "deadHeat",         name: "DEAD HEAT",          shortName: "DEAD HEAT",     kind: "consumable", invKey: "deadHeat",       activeKey: "deadHeatActive",        scalePct: 0.15, desc: "First loss=push (exp. at sleep)." },
   { id: "coffinKeychain",   name: "COFFIN KEYCHAIN",    shortName: "COFFIN KEY",    kind: "consumable", invKey: "coffinKeychain", activeKey: "coffinKeychainMinutes", price: 25000, desc: "2x luck for 24h game clock." },
@@ -3415,6 +4323,11 @@ function openShop() {
   scene = "shop";
 }
 
+function isShopItemSoldOutToday(it) {
+  if (!it || it.kind === "equipment") return false;
+  return !!(state.shopBoughtToday && state.shopBoughtToday[it.id]);
+}
+
 function updateShop() {
   if (shopMsg) {
     if (just.a || just.b) { sfx("cursor"); shopMsg = ""; }
@@ -3425,8 +4338,8 @@ function updateShop() {
     if (just.b) { sfx("back"); shopConfirm = false; return; }
     if (just.a) {
       const price = getItemPrice(it.id);
-      if (it.id === "graveShift" && (state.graveShiftBoughtToday || 0) >= 3) {
-        sfx("bump"); shopConfirm = false; shopMsg = "You've had enough, friend."; return;
+      if (isShopItemSoldOutToday(it)) {
+        sfx("bump"); shopConfirm = false; shopMsg = "Sold out! Come back tomorrow."; return;
       }
       if (it.kind === "equipment" && state.equipment[it.equipKey]) {
         sfx("bump"); shopConfirm = false; shopMsg = "Already owned!"; return;
@@ -3437,15 +4350,18 @@ function updateShop() {
       if (state.cash < price) {
         sfx("bump"); shopConfirm = false; shopMsg = "Not enough cash!"; return;
       }
+      if (!state.shopBoughtToday) state.shopBoughtToday = {};
       state.cash -= price;
       if (it.id === "graveShift") {
-        state.graveShiftBoughtToday = (state.graveShiftBoughtToday || 0) + 1;
+        state.graveShiftBoughtToday = 1;
+        state.shopBoughtToday.graveShift = true;
         state.energy = Math.min(getMaxEnergy(), state.energy + 30);
         if (state.energy > 25) state.tiredWarned = false;
-        shopMsg = "+30 Energy! (" + state.graveShiftBoughtToday + "/3 today)";
+        shopMsg = "+30 Energy! Only one a day, pal.";
       } else if (it.kind === "consumable") {
         state.inventory[it.invKey] = 1;
-        shopMsg = "Bought " + it.shortName + "!";
+        state.shopBoughtToday[it.id] = true;
+        shopMsg = "Bought! Last one till tomorrow.";
       } else if (it.kind === "equipment") {
         state.equipment[it.equipKey] = true;
         shopMsg = "Owned " + it.shortName + "!";
@@ -3460,8 +4376,8 @@ function updateShop() {
   if (just.down) { shopCursor = (shopCursor + 1) % SHOP_ITEMS.length; sfx("cursor"); }
   if (just.b) { sfx("back"); scene = "overworld"; return; }
   if (just.a) {
-    if (it.id === "graveShift" && (state.graveShiftBoughtToday || 0) >= 3) {
-      sfx("bump"); shopMsg = "You've had enough, friend."; return;
+    if (isShopItemSoldOutToday(it)) {
+      sfx("bump"); shopMsg = "Sold out! Come back tomorrow."; return;
     }
     if (it.kind === "equipment" && state.equipment[it.equipKey]) {
       sfx("bump"); shopMsg = "Already owned!"; return;
@@ -3492,34 +4408,41 @@ function drawShop() {
     const it = SHOP_ITEMS[i];
     const ry = 29 + i * 11;
     const price = getItemPrice(it.id);
-    if (i === shopCursor) drawText("\u25B6", 8, ry, "#141418");
     const ownedEquip = it.kind === "equipment" && state.equipment[it.equipKey];
+    const soldOut = isShopItemSoldOutToday(it);
     const heldCons = it.kind === "consumable" && (state.inventory[it.invKey] || 0) >= 1;
-    const maxedDrink = it.id === "graveShift" && (state.graveShiftBoughtToday || 0) >= 3;
-    const labelCol = (ownedEquip || maxedDrink) ? "#707080" : "#141418";
+    if (i === shopCursor) drawText("\u25B6", 8, ry, (ownedEquip || soldOut) ? "#707080" : "#141418");
+    const labelCol = (ownedEquip || soldOut) ? "#8a8a98" : "#141418";
     drawText(it.shortName, 16, ry, labelCol);
 
     if (ownedEquip) drawText("OWNED", W - 9, ry, "#187840", "right");
+    else if (soldOut) drawText("SOLD OUT", W - 9, ry, "#8a8a98", "right");
     else if (heldCons) drawText("HELD", W - 9, ry, "#986810", "right");
-    else if (maxedDrink) drawText("3/3", W - 9, ry, "#a82028", "right");
     else drawText(fmtCompact(price), W - 9, ry, state.cash >= price ? "#187840" : "#a82028", "right");
   }
 
   // Description footer
   const sel = SHOP_ITEMS[shopCursor];
   const selPrice = getItemPrice(sel.id);
+  const selSoldOut = isShopItemSoldOutToday(sel);
+  const selOwned = sel.kind === "equipment" && state.equipment[sel.equipKey];
   drawBox(4, 100, W - 8, 40);
-  drawText(sel.shortName, 9, 106, "#284898");
-  if (sel.id === "graveShift") {
-    drawText((state.graveShiftBoughtToday || 0) + "/3 TODAY", W - 9, 106, "#505060", "right");
+  drawText(sel.shortName, 9, 106, selSoldOut ? "#707080" : "#284898");
+  if (selSoldOut) {
+    drawText("SOLD OUT", W - 9, 106, "#8a8a98", "right");
+  } else if (selOwned) {
+    drawText("OWNED", W - 9, 106, "#187840", "right");
+  } else if (sel.id === "graveShift") {
+    drawText("0/1 TODAY", W - 9, 106, "#505060", "right");
   } else {
     drawText(fmtMoney(selPrice), W - 9, 106, "#187840", "right");
   }
-  const descLines = wrapText(sel.desc, 27);
+  const footerText = selSoldOut ? "Come back tomorrow." : sel.desc;
+  const descLines = wrapText(footerText, 27);
   for (let i = 0; i < Math.min(descLines.length, 2); i++) {
-    drawText(descLines[i], 9, 116 + i * 9, "#141418");
+    drawText(descLines[i], 9, 116 + i * 9, selSoldOut ? "#707080" : "#141418");
   }
-  drawText("A:BUY  B:EXIT", W - 9, 130, "#606070", "right");
+  drawText(selOwned ? "OWNED  B:EXIT" : selSoldOut ? "SOLD OUT  B:EXIT" : "A:BUY  B:EXIT", W - 9, 130, "#606070", "right");
 
   // Confirm purchase modal
   if (shopConfirm) {
@@ -7187,6 +8110,28 @@ function tick(ts) {
   // Effects decay
   if (flashTimer > 0) flashTimer = Math.max(0, flashTimer - dt);
   if (shakeTimer > 0) shakeTimer = Math.max(0, shakeTimer - dt);
+  if (lightningTimer > 0) lightningTimer = Math.max(0, lightningTimer - dt);
+
+  // Weather animation & storm thunder
+  const curWth = state.weather || "clear";
+  if (curWth === "rain" || curWth === "storm") {
+    const wind = curWth === "storm" ? -28 : -10;
+    for (let i = 0; i < rainDrops.length; i++) {
+      const dr = rainDrops[i];
+      dr.x += wind * dt;
+      dr.y += dr.spd * (curWth === "storm" ? 1.25 : 1.0) * dt;
+      if (dr.y > H) { dr.y = -dr.len; dr.x = (dr.x + Math.random() * W + W) % W; }
+      if (dr.x < 0) dr.x += W;
+    }
+    if (curWth === "storm" && scene === "overworld" && MAPS[state.player.map] && !MAPS[state.player.map].indoor) {
+      weatherThunderTimer -= dt;
+      if (weatherThunderTimer <= 0) {
+        weatherThunderTimer = 7 + Math.random() * 9;
+        if (!state.settings.reduceFlash) lightningTimer = 0.16;
+        if (!state.settings.muted) sfx("thunder");
+      }
+    }
+  }
 
   // Music engine
   updateBgm(dt);
