@@ -192,6 +192,16 @@ const START_MINUTE = 420; // 7:00 AM
 // ============================================================================
 const PATCH_NOTES = [
   {
+    version: "1.6",
+    title: "BALANCE PASS",
+    notes: [
+      "Roulette, plinko, and Billy's challenge are fair now. Sorry.",
+      "Big Six and scratchers pay better. Dead options revived.",
+      "Pawn values match the design, and the house deed is the last thing you can sell. Choose carefully.",
+      "You get full at the diner now. And scratchers? You scratch them yourself."
+    ]
+  },
+  {
     version: "1.5",
     title: "EXPAND THE TOWN",
     notes: [
@@ -266,7 +276,7 @@ const FLOORS = {
     trim: "#e0b848", accent: "#ffe478", npcCoat: "#28784c", bgm: "casino1"
   },
   2: {
-    name: "PREMIUM", price: 5000, minBet: 100, maxBet: 10000,
+    name: "PREMIUM", price: 2500, minBet: 100, maxBet: 10000,
     games: ["slots", "blackjack", "plinko", "roulette", "mines", "craps", "bigsix"],
     carpetA: "#4a1c3c", carpetB: "#4a1c3c", runner: "#8c2238", wall: "#e6dac0", wallTop: "#381c2e",
     trim: "#e0b848", accent: "#ffe080", npcCoat: "#982838", bgm: "casino2"
@@ -298,27 +308,27 @@ const GAME_META = {
   baccarat:  { label: "BACCARAT",  energy: 2, minFloor: 3 }
 };
 
-// Scratcher tiers — ~70% base RTP, 100x jackpot on $100 ticket
+// Scratcher tiers — ~85% base RTP across all 4 tiers, 100x jackpot on $100 ticket
 const SCRATCHER_TIERS = [
   { price: 1, table: [
-    { mult: 50, p: 0.001, sym: 5 }, { mult: 15, p: 0.005, sym: 4 },
-    { mult: 5,  p: 0.030, sym: 3 }, { mult: 2,  p: 0.120, sym: 2 },
-    { mult: 1,  p: 0.185, sym: 0 }
+    { mult: 50, p: 0.0015, sym: 5 }, { mult: 15, p: 0.0070, sym: 4 },
+    { mult: 5,  p: 0.0420, sym: 3 }, { mult: 2,  p: 0.1300, sym: 2 },
+    { mult: 1,  p: 0.2000, sym: 0 }
   ]},
   { price: 5, table: [
-    { mult: 50, p: 0.001, sym: 5 }, { mult: 20, p: 0.004, sym: 4 },
-    { mult: 5,  p: 0.035, sym: 3 }, { mult: 2,  p: 0.120, sym: 2 },
-    { mult: 1,  p: 0.155, sym: 0 }
+    { mult: 50, p: 0.0015, sym: 5 }, { mult: 20, p: 0.0060, sym: 4 },
+    { mult: 5,  p: 0.0450, sym: 3 }, { mult: 2,  p: 0.1300, sym: 2 },
+    { mult: 1,  p: 0.1700, sym: 0 }
   ]},
   { price: 20, table: [
-    { mult: 60, p: 0.001, sym: 5 }, { mult: 15, p: 0.006, sym: 4 },
-    { mult: 5,  p: 0.040, sym: 3 }, { mult: 2,  p: 0.110, sym: 2 },
-    { mult: 1,  p: 0.130, sym: 0 }
+    { mult: 60, p: 0.0015, sym: 5 }, { mult: 15, p: 0.0080, sym: 4 },
+    { mult: 5,  p: 0.0480, sym: 3 }, { mult: 2,  p: 0.1250, sym: 2 },
+    { mult: 1,  p: 0.1500, sym: 0 }
   ]},
   { price: 100, table: [
-    { mult: 100, p: 0.001, sym: 5 }, { mult: 25, p: 0.004, sym: 4 },
-    { mult: 10,  p: 0.012, sym: 3 }, { mult: 4,  p: 0.035, sym: 2 },
-    { mult: 2,   p: 0.070, sym: 1 }, { mult: 1,  p: 0.100, sym: 0 }
+    { mult: 100, p: 0.0012, sym: 5 }, { mult: 25, p: 0.0052, sym: 4 },
+    { mult: 10,  p: 0.0150, sym: 3 }, { mult: 4,  p: 0.0450, sym: 2 },
+    { mult: 2,   p: 0.0800, sym: 1 }, { mult: 1,  p: 0.1100, sym: 0 }
   ]}
 ];
 const SYM_NAMES = ["CHERRY", "LEMON", "BELL", "BAR", "SEVEN", "DIAMOND"];
@@ -329,17 +339,18 @@ const SKILLS = [
   { id: "pace",     br: "BODY",   name: "PACE",      max: 3,  costs: [1500, 6000, 25000], req: ["stamina", 1], desc: "-20% DRAIN/LVL" },
   { id: "grit",     br: "BODY",   name: "GRIT",      max: 1,  costs: [50000], req: ["stamina", 3], desc: "NO PASS-OUT LOSS" },
   { id: "luck1",    br: "LUCK",   name: "FORTUNE 1", max: 10, costs: Array.from({length:10},(_,i)=>Math.round(1000*Math.pow(2.4,i)/50)*50), req: null, desc: "+0.15% ODDS/LVL" },
-  { id: "luck2",    br: "LUCK",   name: "FORTUNE 2", max: 10, costs: Array.from({length:10},(_,i)=>Math.round(25000*Math.pow(2.0,i)/500)*500), req: ["luck1", 5], desc: "+0.15% ODDS/LVL" },
+  { id: "luck2",    br: "LUCK",   name: "FORTUNE 2", max: 10, costs: Array.from({length:10},(_,i)=>Math.round(25000*Math.pow(2.0,i)/500)*500), req: ["luck1", 5], desc: "+0.30% ODDS/LVL" },
   { id: "wages",    br: "HUSTLE", name: "WAGES",     max: 4,  costs: [300, 1200, 4500, 18000], req: null, desc: "+25% PAY (MAX $200)" },
   { id: "scratch",  br: "HUSTLE", name: "SCRATCHER", max: 3,  costs: [600, 3000, 15000], req: ["wages", 1], desc: "+3% SCRATCH ODDS" },
   { id: "overtime", br: "HUSTLE", name: "OVERTIME",  max: 1,  costs: [5000], req: ["wages", 2], desc: "2 SHIFTS PER DAY" },
   { id: "patience", br: "FAMILY", name: "PATIENCE",  max: 1,  costs: [800], req: null, desc: "HALF FAM DECAY" },
+  { id: "homebody", br: "FAMILY", name: "HOMEBODY",  max: 1,  costs: [1500], req: ["patience", 1], desc: "+10 MAX E, HALF REFUSAL" },
   { id: "budget",   br: "FAMILY", name: "BUDGET",    max: 1,  costs: [2500], req: ["patience", 1], desc: "-25% REQ COST" },
   { id: "warmth",   br: "FAMILY", name: "WARMTH",    max: 1,  costs: [10000], req: ["budget", 1], desc: "+5 HAPPY PER DAY" },
   { id: "comp",     br: "CASINO", name: "COMP CARD", max: 1,  costs: [1500], req: null, desc: "-20% MEMBER COST" },
   { id: "highlim",  br: "CASINO", name: "HIGH LIMIT",max: 1,  costs: [15000], req: ["comp", 1], desc: "2X MAX BET LIMITS" },
   { id: "rebate",   br: "CASINO", name: "CASHBACK",  max: 1,  costs: [20000], req: ["comp", 1], desc: "2% LOSS REBATE" },
-  { id: "royalty",  br: "CASINO", name: "ROYALTY",   max: 5,  costs: Array.from({length:5},(_,i)=>Math.round(80000*Math.pow(2.2,i)/1000)*1000), req: ["highlim", 1], desc: "+1% PH BONUS/LVL" }
+  { id: "royalty",  br: "CASINO", name: "ROYALTY",   max: 5,  costs: Array.from({length:5},(_,i)=>Math.round(80000*Math.pow(2.2,i)/1000)*1000), req: ["highlim", 1], desc: "+0.5% PH BONUS/LVL" }
 ];
 
 const FAMILY_REQUESTS = [
@@ -537,8 +548,10 @@ function createDefaultState() {
     pawned: {},
     pawnTotalCount: 0,
     pawnCommentPending: null,
+    houseLost: false,
     sharkLoan: null,
     dinerFamilyMealDay: -99,
+    dinerFullMinutes: 0,
     stocks: null,
     stats: { daysSurvived: 1, peakCash: 10, biggestWin: 0, gamesPlayed: 0, finalHappiness: 70 },
     player: { map: "home", x: 4, y: 5, dir: "down" },
@@ -648,23 +661,28 @@ function addEventLog(summary, choice) {
   if (state.eventHistory.length > 40) state.eventHistory.length = 40;
 }
 function getMaxEnergy() {
-  let max = 100 + skillLvl("stamina") * 20;
+  let max = 100 + skillLvl("stamina") * 20 + (skillLvl("homebody") ? 10 : 0);
   if (state.familyLeft) max -= 30;
   else if (state.happiness >= 75) max += 10;
   else if (state.happiness < 30) max -= 20;
   if (state.energyCapPenaltyDays > 0) max -= 10;
   return Math.max(30, max);
 }
+function getFamilyRefusePenalty() { return skillLvl("homebody") ? 6 : 12; }
 function getDrainMult() { return Math.max(0.4, 1 - skillLvl("pace") * 0.2); }
 function getLuckShift() {
-  let l = (skillLvl("luck1") + skillLvl("luck2")) * 0.0015;
+  let l = skillLvl("luck1") * 0.0015 + skillLvl("luck2") * 0.0030;
   if (!state.familyLeft && state.happiness < 30) l -= 0.005;
   if (state.activeEffects && state.activeEffects.luckToday) l += state.activeEffects.luckToday;
   if (state.billy && state.billy.luckyChip) l += 0.01;
   if (state.activeEffects && state.activeEffects.coffinKeychainMinutes > 0 && l > 0) l *= 2;
   return Math.max(-0.005, Math.min(0.06, l));
 }
-function getPenthouseBonus() { return 0.05 + skillLvl("royalty") * 0.01; }
+function getPenthouseBonus() { return 0.05 + skillLvl("royalty") * 0.005; }
+function fmtPctShort(v) {
+  const p = Math.round(v * 1000) / 10;
+  return (p % 1 === 0 ? p.toFixed(0) : p.toFixed(1)) + "%";
+}
 function getMembershipPrice(fl) {
   const base = FLOORS[fl].price;
   return Math.round(base * (skillLvl("comp") ? 0.8 : 1));
@@ -949,8 +967,10 @@ function loadGame(slotNum) {
     state.pawned = (d.pawned && typeof d.pawned === "object") ? Object.assign({}, d.pawned) : {};
     state.pawnTotalCount = Math.max(typeof d.pawnTotalCount === "number" ? d.pawnTotalCount : 0, Object.keys(state.pawned).length);
     state.pawnCommentPending = (typeof d.pawnCommentPending === "string" || (d.pawnCommentPending && typeof d.pawnCommentPending === "object")) ? d.pawnCommentPending : null;
+    state.houseLost = !!d.houseLost;
     state.sharkLoan = (d.sharkLoan && typeof d.sharkLoan === "object" && d.sharkLoan.balance > 0) ? Object.assign({}, d.sharkLoan) : null;
     state.dinerFamilyMealDay = typeof d.dinerFamilyMealDay === "number" ? d.dinerFamilyMealDay : -99;
+    state.dinerFullMinutes = (typeof d.dinerFullMinutes === "number" && d.dinerFullMinutes > 0) ? d.dinerFullMinutes : 0;
     state.stocks = (d.stocks && typeof d.stocks === "object") ? normalizeStocks(d.stocks) : createDefaultStocks();
     state.stats = Object.assign(def.stats, d.stats || {});
     state.player = Object.assign(def.player, d.player || {});
@@ -1173,6 +1193,16 @@ document.querySelectorAll("[data-btn]").forEach((el) => {
 });
 canvas.addEventListener("pointerdown", (e) => {
   unlockAudio();
+  if (scene === "scratcher" && typeof scratcherHandlePointerDown === "function") {
+    if (e.pointerType === "touch") return; // handled by passive:false touchstart
+    const r = canvas.getBoundingClientRect();
+    const gx = ((e.clientX - r.left) / r.width) * W;
+    const gy = ((e.clientY - r.top) / r.height) * H;
+    if (scratcherHandlePointerDown(gx, gy)) {
+      try { canvas.setPointerCapture(e.pointerId); } catch (err) {}
+      return;
+    }
+  }
   if (scene === "casinoGame" && cg && cg.type === "roulette" && cg.phase === "bet" && typeof rouletteHandlePointer === "function") {
     const r = canvas.getBoundingClientRect();
     const gx = ((e.clientX - r.left) / r.width) * W;
@@ -1188,6 +1218,49 @@ canvas.addEventListener("pointerdown", (e) => {
   if (e.pointerType === "touch") return;
   if (e.button === 0 && !document.body.classList.contains("touch-mode")) { pressBtn("a"); setTimeout(() => releaseBtn("a"), 60); }
 });
+canvas.addEventListener("pointermove", (e) => {
+  if (e.pointerType === "touch") return;
+  if (scene === "scratcher" && typeof scratcherHandlePointerMove === "function") {
+    const r = canvas.getBoundingClientRect();
+    const gx = ((e.clientX - r.left) / r.width) * W;
+    const gy = ((e.clientY - r.top) / r.height) * H;
+    scratcherHandlePointerMove(gx, gy);
+  }
+});
+canvas.addEventListener("pointerup", (e) => {
+  if (e.pointerType === "touch") return;
+  if (typeof scratcherHandlePointerUp === "function") scratcherHandlePointerUp();
+});
+canvas.addEventListener("pointercancel", () => {
+  if (typeof scratcherHandlePointerUp === "function") scratcherHandlePointerUp();
+});
+canvas.addEventListener("touchstart", (e) => {
+  if (scene !== "scratcher" || !e.touches || !e.touches[0]) return;
+  e.preventDefault();
+  unlockAudio();
+  const t = e.touches[0];
+  const r = canvas.getBoundingClientRect();
+  const gx = ((t.clientX - r.left) / r.width) * W;
+  const gy = ((t.clientY - r.top) / r.height) * H;
+  if (typeof scratcherHandlePointerDown === "function") scratcherHandlePointerDown(gx, gy);
+}, { passive: false });
+canvas.addEventListener("touchmove", (e) => {
+  if (scene !== "scratcher" || !e.touches || !e.touches[0]) return;
+  e.preventDefault();
+  const t = e.touches[0];
+  const r = canvas.getBoundingClientRect();
+  const gx = ((t.clientX - r.left) / r.width) * W;
+  const gy = ((t.clientY - r.top) / r.height) * H;
+  if (typeof scratcherHandlePointerMove === "function") scratcherHandlePointerMove(gx, gy);
+}, { passive: false });
+canvas.addEventListener("touchend", (e) => {
+  if (scene !== "scratcher") return;
+  e.preventDefault();
+  if (typeof scratcherHandlePointerUp === "function") scratcherHandlePointerUp();
+}, { passive: false });
+canvas.addEventListener("touchcancel", () => {
+  if (typeof scratcherHandlePointerUp === "function") scratcherHandlePointerUp();
+}, { passive: false });
 
 // ============================================================================
 // 3. CUSTOM 4x6 PIXEL BITMAP FONT & GBC UI PRIMITIVES
@@ -2195,29 +2268,39 @@ function drawTile(code, sx, sy, mapId, col, row) {
       // Stone foundation + drop shadow
       ctx.fillStyle = "#8c8478"; ctx.fillRect(sx, sy + 12, 16, 3);
       ctx.fillStyle = "#524c44"; ctx.fillRect(sx, sy + 15, 16, 1);
-      // Window frame & glass (matches interior night/evening/rain glow)
+      // Window frame & glass (dark/boarded feel when house is lost)
       ctx.fillStyle = "#403428"; ctx.fillRect(sx + 3, sy + 4, 10, 7);
-      ctx.fillStyle = isLit ? "#f8d468" : (wth === "cloudy" ? "#8ca0b4" : "#80c4ec");
+      const houseDark = !!(state && state.houseLost);
+      ctx.fillStyle = houseDark ? "#242834" : (isLit ? "#f8d468" : (wth === "cloudy" ? "#8ca0b4" : "#80c4ec"));
       ctx.fillRect(sx + 4, sy + 5, 8, 5);
-      ctx.fillStyle = "#f4eee0"; ctx.fillRect(sx + 7, sy + 5, 2, 5);
+      ctx.fillStyle = houseDark ? "#4c4842" : "#f4eee0"; ctx.fillRect(sx + 7, sy + 5, 2, 5);
       ctx.fillStyle = "#6e5038"; ctx.fillRect(sx + 3, sy + 10, 10, 1);
-      // Tiny window flower sill accent
-      ctx.fillStyle = "#2d7438"; ctx.fillRect(sx + 4, sy + 11, 8, 1);
-      ctx.fillStyle = "#e84858"; ctx.fillRect(sx + 5, sy + 11, 2, 1); ctx.fillRect(sx + 9, sy + 11, 2, 1);
+      // Tiny window flower sill accent (wilted/empty if house lost)
+      if (!houseDark) {
+        ctx.fillStyle = "#2d7438"; ctx.fillRect(sx + 4, sy + 11, 8, 1);
+        ctx.fillStyle = "#e84858"; ctx.fillRect(sx + 5, sy + 11, 2, 1); ctx.fillRect(sx + 9, sy + 11, 2, 1);
+      }
       break;
     }
-    case "H": { // Single centered House front door + porch + steps + warm lantern
+    case "H": { // Single centered House front door + porch + steps + warm lantern (or padlock if houseLost)
+      const houseDark = !!(state && state.houseLost);
       ctx.fillStyle = "#e8dcc0"; ctx.fillRect(sx, sy, 16, 16);
       ctx.fillStyle = "#b8a684"; ctx.fillRect(sx, sy, 16, 2);
       ctx.fillStyle = "#8c8478"; ctx.fillRect(sx, sy + 12, 16, 3); // porch step
       ctx.fillStyle = "#b0a898"; ctx.fillRect(sx + 1, sy + 13, 14, 2);
       ctx.fillStyle = "#524c44"; ctx.fillRect(sx, sy + 15, 16, 1);
       ctx.fillStyle = "#623a1c"; ctx.fillRect(sx + 3, sy + 2, 10, 11);
-      ctx.fillStyle = "#8c562c"; ctx.fillRect(sx + 4, sy + 3, 8, 9);
-      ctx.fillStyle = isLit ? "#ffe070" : "#b8d8e8"; ctx.fillRect(sx + 6, sy + 4, 4, 3);
-      ctx.fillStyle = "#f8d850"; ctx.fillRect(sx + 10, sy + 8, 2, 1);
+      ctx.fillStyle = houseDark ? "#5e3c22" : "#8c562c"; ctx.fillRect(sx + 4, sy + 3, 8, 9);
+      ctx.fillStyle = houseDark ? "#242834" : (isLit ? "#ffe070" : "#b8d8e8"); ctx.fillRect(sx + 6, sy + 4, 4, 3);
+      ctx.fillStyle = houseDark ? "#9098a4" : "#f8d850"; ctx.fillRect(sx + 10, sy + 8, 2, 1);
+      // Padlock bar across door when house is lost
+      if (houseDark) {
+        ctx.fillStyle = "#30343c"; ctx.fillRect(sx + 5, sy + 8, 6, 4);
+        ctx.fillStyle = "#b8c0cc"; ctx.fillRect(sx + 7, sy + 7, 2, 1);
+        ctx.fillStyle = "#d8b048"; ctx.fillRect(sx + 6, sy + 9, 4, 2);
+      }
       // Warm porch sconce beside door
-      ctx.fillStyle = isLit ? "#ffe878" : "#d0c8b0"; ctx.fillRect(sx + 1, sy + 5, 2, 2);
+      ctx.fillStyle = houseDark ? "#646058" : (isLit ? "#ffe878" : "#d0c8b0"); ctx.fillRect(sx + 1, sy + 5, 2, 2);
       break;
     }
 
@@ -3816,6 +3899,12 @@ function isBuildingOpen(mapId) {
 }
 function warpTo(mapId, x, y, dir) {
   const fromMap = state.player.map;
+  if (fromMap === "town" && mapId === "home" && state.houseLost) {
+    sfx("bump");
+    state.player.x = 3; state.player.y = 15; state.player.dir = "up";
+    say("The front door is padlocked. A SOLD sign stands in the yard. This isn't your house anymore.");
+    return;
+  }
   if (fromMap === "town" && BUILDING_HOURS[mapId] && !isBuildingOpen(mapId)) {
     const b = BUILDING_HOURS[mapId];
     sfx("bump");
@@ -3830,11 +3919,13 @@ function warpTo(mapId, x, y, dir) {
     if (dir) state.player.dir = dir;
     moveAnim.active = false;
     let walkedOutRefuse = false;
+    let walkedOutPen = 12;
     // Leaving home: handle unhandled family request as refused, then doorstep outside events
     if (fromMap === "home" && mapId === "town") {
       if (state.familyRequest && !state.familyRequest.handled && !state.familyLeft) {
         state.familyRequest.handled = true;
-        state.happiness = Math.max(0, state.happiness - 12);
+        walkedOutPen = getFamilyRefusePenalty();
+        state.happiness = Math.max(0, state.happiness - walkedOutPen);
         walkedOutRefuse = true;
         sfx("back");
       }
@@ -3858,7 +3949,7 @@ function warpTo(mapId, x, y, dir) {
     saveGame();
     if (walkedOutRefuse) {
       checkFamilyLeft(() => {
-        if (scene === "overworld") say("You walked out on " + (state.familyRequest ? state.familyRequest.name : "the request") + ". Happiness -12.");
+        if (scene === "overworld") say("You walked out on " + (state.familyRequest ? state.familyRequest.name : "the request") + ". Happiness -" + walkedOutPen + ".");
       });
     } else if (triggerPawnHome) {
       setTimeout(() => {
@@ -4139,22 +4230,23 @@ function promptFamilyRequest(afterCb) {
   const speaker = req.askerName || "ELENA";
   const line = req.line || ("Could we get $" + req.cost.toLocaleString("en-US") + " for " + req.name + "?");
   const hGain = req.happyGain || 8;
-  const refuseOpt = { label: "REFUSE (-12)", cb: () => {
+  const pen = getFamilyRefusePenalty();
+  const refuseOpt = { label: "REFUSE (-" + pen + ")", cb: () => {
     req.handled = true;
-    state.happiness = Math.max(0, state.happiness - 12);
+    state.happiness = Math.max(0, state.happiness - pen);
     sfx("back");
     saveGame();
-    say("You refused. Happiness -12.", () => { checkFamilyLeft(afterCb); });
+    say("You refused. Happiness -" + pen + ".", () => { checkFamilyLeft(afterCb); });
   }};
   const opts = [];
   if (req.cost > 0) {
     opts.push({ label: "PAY " + fmtCompact(req.cost), dim: state.cash < req.cost, cb: () => {
       if (state.cash < req.cost) {
         req.handled = true;
-        state.happiness = Math.max(0, state.happiness - 12);
+        state.happiness = Math.max(0, state.happiness - pen);
         sfx("lose");
         saveGame();
-        say("Not enough cash! Happiness -12.", () => { checkFamilyLeft(afterCb); });
+        say("Not enough cash! Happiness -" + pen + ".", () => { checkFamilyLeft(afterCb); });
       } else {
         state.cash -= req.cost;
         req.handled = true; req.accepted = true;
@@ -4209,7 +4301,7 @@ function checkFamilyLeft(afterCb) {
 // 6.5 v1.5 EXPANSION: PAWN SHOP, LOAN SHARK, DINER & STOCK MARKET
 // ============================================================================
 
-// --- PAWN SHOP (MORRIS) — 10 household items, $60 to $10,000 MAX, NO computer ---
+// --- PAWN SHOP (MORRIS) — 10 household items ($60 to $10,000) + final House Deed ($25,000), NO computer ---
 const PAWN_ITEMS = [
   { id: "toaster", name: "TOASTER",    val: 60,    happyDrop: 5  },
   { id: "plant",   name: "PLANT",      val: 80,    happyDrop: 5  },
@@ -4220,7 +4312,8 @@ const PAWN_ITEMS = [
   { id: "couch",   name: "SOFA",       val: 1800,  happyDrop: 20 },
   { id: "ring",    name: "GOLD RING",  val: 4000,  happyDrop: 25, displayName: "Wedding ring", minPawned: 3 },
   { id: "jewelry", name: "HEIRLOOMS",  val: 7500,  happyDrop: 30, displayName: "Grandma's jewelry", minPawned: 2 },
-  { id: "carKeys", name: "CAR KEYS",   val: 10000, happyDrop: 50, displayName: "Car keys", minPawned: 4 }
+  { id: "carKeys", name: "CAR KEYS",   val: 10000, happyDrop: 50, displayName: "Car keys", minPawned: 4 },
+  { id: "deed",    name: "HOUSE DEED", val: 25000, happyDrop: 60, displayName: "House deed", isDeed: true }
 ];
 const PAWN_RECLAIM_DAYS = 5;
 function getPawnedCount(statusFilter) {
@@ -4238,16 +4331,26 @@ function getPawnUnlockCount() {
   const active = state.pawned ? Object.keys(state.pawned).length : 0;
   return Math.max(state.pawnTotalCount || 0, active);
 }
+function areAllRegularPawnItemsPawned() {
+  if (!state || !state.pawned) return false;
+  return PAWN_ITEMS.filter(it => !it.isDeed).every(it => !!state.pawned[it.id]);
+}
 function getPawnRequirement(item) {
   if (!item) return 0;
+  if (item.isDeed) return PAWN_ITEMS.length - 1;
   if (typeof item.minPawned === "number") return item.minPawned;
   if (item.val >= 2500) return 2;
   return 0;
 }
 function isPawnItemLocked(item) {
+  if (!item) return false;
+  if (item.isDeed) return !areAllRegularPawnItemsPawned();
   return getPawnUnlockCount() < getPawnRequirement(item);
 }
 function getPawnRefusalLine(item) {
+  if (item.isDeed) {
+    return "The house deed? Not while you still own anything inside it. Pawn everything else first.";
+  }
   const req = getPawnRequirement(item);
   const have = getPawnUnlockCount();
   const need = Math.max(1, req - have);
@@ -4263,6 +4366,9 @@ function getPawnRefusalLine(item) {
   return "Not yet, friend. Come back after pawning " + req + " items.";
 }
 function getPawnConfirmText(item) {
+  if (item.isDeed) {
+    return "Pawn the house deed for $25,000? Family happiness -60. Buy back within 5 days for $37,500, or lose the house forever.";
+  }
   if (item.id === "carKeys") {
     return "Pawn the car keys for $10,000? Family happiness -50. There's no driving back from this.";
   }
@@ -4281,6 +4387,15 @@ function playPawnFamilyReaction(askerId) {
   const pid = (pending && typeof pending === "object") ? pending.id : null;
   const pname = (pending && typeof pending === "object") ? pending.name : String(pending);
   saveGame();
+  if (pid === "deed") {
+    say([
+      { s: "ELENA", t: "...Tell me that's not Morris's stamp on the kitchen table. Tell me you didn't pawn the deed to our house." },
+      { s: "TOBY",  t: "Mom? Are we going to have to leave? Where do we go if we don't have a house?" },
+      { s: "ELENA", t: "Everything in these rooms is already gone. Now you put the roof over our heads on a five-day ticket for $25,000." },
+      { s: "ELENA", t: "Get that deed back before Day " + ((state.pawned && state.pawned.deed ? state.pawned.deed.dayPawned : state.day) + PAWN_RECLAIM_DAYS) + ". If they lock that door, we're not waiting around to watch." }
+    ], () => checkFamilyLeft());
+    return;
+  }
   if (pid === "carKeys") {
     say([
       { s: "ELENA", t: "...Where's the car? I checked the driveway three times. Where are the keys?!" },
@@ -4323,7 +4438,7 @@ function openPawnSellMenu(pageIdx) {
   if (!state.pawned) state.pawned = {};
   const avail = PAWN_ITEMS.filter(it => !state.pawned[it.id]);
   if (avail.length === 0) {
-    say({ s: "MORRIS", t: "Nothing left to pawn from your place. Keep that computer safe." });
+    say({ s: "MORRIS", t: state.houseLost ? "You already sold everything, including the roof over your head." : "Nothing left to pawn from your place. Keep that computer safe." });
     return;
   }
   const perPage = 5;
@@ -4332,16 +4447,19 @@ function openPawnSellMenu(pageIdx) {
   const opts = slice.map(it => {
     const req = getPawnRequirement(it);
     const locked = isPawnItemLocked(it);
-    const shortName = it.id === "ring" ? "RING" : it.id === "jewelry" ? "JEWELRY" : it.name;
+    const shortName = it.id === "ring" ? "RING" : it.id === "jewelry" ? "JEWELRY" : it.id === "deed" ? "DEED" : it.name;
     return {
-      label: locked ? (shortName + " LOCK(" + req + ")") : (it.name + " " + fmtCompact(it.val)),
+      label: locked ? (it.isDeed ? "HOUSE DEED (LOCK)" : (shortName + " LOCK(" + req + ")")) : (it.name + " " + fmtCompact(it.val)),
       dim: locked,
       cb: () => {
         if (locked) {
           sfx("bump");
           const labelName = it.displayName || it.name;
+          const lockLine = it.isDeed
+            ? "House deed — locked (pawn everything else first)"
+            : (labelName + " — locked (pawn " + req + " items first).");
           say([
-            labelName + " — locked (pawn " + req + " items first).",
+            lockLine,
             { s: "MORRIS", t: getPawnRefusalLine(it) }
           ], () => openPawnSellMenu(page));
           return;
@@ -4417,9 +4535,17 @@ function expireOldPawnedItems(msgs) {
   if (!state.pawned) return;
   for (const it of PAWN_ITEMS) {
     const rec = state.pawned[it.id];
-    if (rec && rec.status === "pawned" && (state.day - rec.dayPawned) > PAWN_RECLAIM_DAYS) {
+    if (rec && rec.status === "pawned" && (state.day - rec.dayPawned) >= PAWN_RECLAIM_DAYS) {
       rec.status = "lost";
-      msgs.push("Pawn expired: " + it.name + " is gone forever.");
+      if (it.isDeed) {
+        state.houseLost = true;
+        state.familyLeft = true;
+        state.familyRequest = null;
+        state.pawnCommentPending = null;
+        msgs.push("House deed expired! The bank padlocked your door. Your family is gone.");
+      } else {
+        msgs.push("Pawn expired: " + it.name + " is gone forever.");
+      }
     }
   }
 }
@@ -4507,52 +4633,83 @@ function getDinerPrice(base) {
 }
 function addMinutesSafe(mins) {
   state.minute = Math.min(1439, state.minute + mins);
+  if (state.dinerFullMinutes > 0) {
+    state.dinerFullMinutes = Math.max(0, state.dinerFullMinutes - mins);
+  }
+}
+function getDinerFullHours() {
+  if (!state || !(state.dinerFullMinutes > 0)) return 0;
+  return Math.max(1, Math.ceil(state.dinerFullMinutes / 60));
 }
 function openDiner() {
   const spName = DINER_SPECIALS[(state.day - 1) % DINER_SPECIALS.length];
   const famDone = state.dinerFamilyMealDay === state.day;
+  const isFull = (state.dinerFullMinutes || 0) > 0;
+  const fullHrs = getDinerFullHours();
+  const coffeeE = isFull ? 0 : 10;
   const items = [
-    { label: "COFFEE $" + getDinerPrice(12) + " +10E",   cost: getDinerPrice(12), energy: 10, mins: 30, happy: 0,  family: false, name: "Coffee" },
-    { label: "BURGER $" + getDinerPrice(32) + " +30E",   cost: getDinerPrice(32), energy: 30, mins: 45, happy: 0,  family: false, name: "Burger Meal" },
-    { label: "DINNER $" + getDinerPrice(68) + " +60E",   cost: getDinerPrice(68), energy: 60, mins: 60, happy: 0,  family: false, name: "Full Dinner" },
-    { label: "SPECIAL $" + getDinerPrice(42) + " +45E",  cost: getDinerPrice(42), energy: 45, mins: 45, happy: 0,  family: false, name: spName }
+    { id: "coffee",  label: "COFFEE $" + getDinerPrice(12) + " +" + coffeeE + "E", cost: getDinerPrice(12), energy: coffeeE, mins: 30, fullMins: 0,   happy: 0,  family: false, exempt: true,  name: "Coffee" },
+    { id: "burger",  label: "BURGER $" + getDinerPrice(32) + " +30E",              cost: getDinerPrice(32), energy: 30,      mins: 45, fullMins: 120, happy: 0,  family: false, exempt: false, name: "Burger Meal" },
+    { id: "dinner",  label: "DINNER $" + getDinerPrice(68) + " +60E",              cost: getDinerPrice(68), energy: 60,      mins: 60, fullMins: 180, happy: 0,  family: false, exempt: false, name: "Full Dinner" },
+    { id: "special", label: "SPECIAL $" + getDinerPrice(42) + " +45E",             cost: getDinerPrice(42), energy: 45,      mins: 45, fullMins: 120, happy: 0,  family: false, exempt: false, name: spName }
   ];
   if (!state.familyLeft) {
     items.push({
+      id: "family",
       label: famDone ? "FAMILY (SOLD OUT)" : ("FAMILY $" + getDinerPrice(95) + " +55E+H"),
-      cost: getDinerPrice(95), energy: 55, mins: 60, happy: 14, family: true, disabled: famDone, dim: famDone, name: "Family Meal"
+      cost: getDinerPrice(95), energy: 55, mins: 60, fullMins: 180, happy: 14, family: true, exempt: false, disabled: famDone, dim: famDone, name: "Family Meal"
     });
   }
-  const opts = items.map(it => ({
-    label: it.label,
-    dim: it.dim || state.cash < it.cost,
-    cb: () => {
-      if (it.family && state.dinerFamilyMealDay === state.day) {
-        sfx("bump");
-        say({ s: "DOLLY", t: "Already fed the whole family today, honey! Come back tomorrow." });
-        return;
+  const opts = items.map(it => {
+    const blockedFull = isFull && !it.exempt;
+    return {
+      label: it.label,
+      dim: it.dim || blockedFull || state.cash < it.cost,
+      cb: () => {
+        if (it.family && state.dinerFamilyMealDay === state.day) {
+          sfx("bump");
+          say({ s: "DOLLY", t: "Already fed the whole family today, honey! Come back tomorrow." });
+          return;
+        }
+        if (blockedFull) {
+          sfx("bump");
+          const h = getDinerFullHours();
+          say("You're full. Come back in about " + h + " " + (h === 1 ? "hour" : "hours") + ".");
+          return;
+        }
+        if (state.cash < it.cost) {
+          sfx("bump");
+          say({ s: "DOLLY", t: "Short a little cash for that one, sugar." });
+          return;
+        }
+        state.cash -= it.cost;
+        if (it.energy > 0) {
+          state.energy = Math.min(getMaxEnergy(), state.energy + it.energy);
+          if (state.energy > 25) state.tiredWarned = false;
+        }
+        addMinutesSafe(it.mins);
+        if (it.fullMins > 0) {
+          state.dinerFullMinutes = it.fullMins;
+        }
+        if (it.family) {
+          state.dinerFamilyMealDay = state.day;
+          state.happiness = clamp(state.happiness + it.happy, 0, 100);
+        }
+        sfx("cash");
+        saveGame();
+        if (it.exempt && isFull) {
+          say({ s: "DOLLY", t: "Hot coffee coming right up! Won't add energy while you're full, though. (+0E, " + it.mins + "m)" });
+        } else if (it.family) {
+          say({ s: "DOLLY", t: "Seeing Elena and Toby smile warms the whole place. (+" + it.energy + "E, +" + it.happy + " Happy, Full 3h)" });
+        } else {
+          const fullNote = it.fullMins > 0 ? (", Full " + Math.round(it.fullMins / 60) + "h") : "";
+          say({ s: "DOLLY", t: "Enjoy that " + it.name + "! (+" + it.energy + "E, " + it.mins + "m" + fullNote + ")" });
+        }
       }
-      if (state.cash < it.cost) {
-        sfx("bump");
-        say({ s: "DOLLY", t: "Short a little cash for that one, sugar." });
-        return;
-      }
-      state.cash -= it.cost;
-      state.energy = Math.min(getMaxEnergy(), state.energy + it.energy);
-      addMinutesSafe(it.mins);
-      if (it.family) {
-        state.dinerFamilyMealDay = state.day;
-        state.happiness = clamp(state.happiness + it.happy, 0, 100);
-      }
-      sfx("cash");
-      saveGame();
-      say({ s: "DOLLY", t: it.family
-        ? "Seeing Elena and Toby smile warms the whole place. (+" + it.energy + "E, +" + it.happy + " Happy, " + it.mins + "m)"
-        : "Enjoy that " + it.name + "! (+" + it.energy + "E, " + it.mins + "m)" });
-    }
-  }));
+    };
+  });
   opts.push({ label: "LEAVE", cb: () => {} });
-  askChoice("DINER MENU", opts, () => {});
+  askChoice(isFull ? ("DINER FULL " + fullHrs + "H") : "DINER MENU", opts, () => {});
 }
 
 // --- STOCK MARKET (Home PC STOCKS tab) — 6 tickers, 1% fee, whole shares, no short/margin ---
@@ -4777,6 +4934,7 @@ function advanceToNextDay(passedOut) {
   state.shiftsToday = 0;
   state.graveShiftBoughtToday = 0;
   state.shopBoughtToday = {};
+  state.dinerFullMinutes = 0;
   state.tiredWarned = false;
 
   // Expire daily temporary effects (inventory & Coffin Keychain timer DO NOT expire at sleep!)
@@ -4809,8 +4967,8 @@ function advanceToNextDay(passedOut) {
   clearNpcApproach();
   pendingCasinoEventFlag = false;
 
-  // Daily family happiness update
-  if (!state.familyLeft) {
+  // Daily family happiness update (frozen if familyLeft or houseLost)
+  if (!state.familyLeft && !state.houseLost) {
     let decay = 3;
     if (skillLvl("patience")) {
       state.patienceHalf = 1 - state.patienceHalf;
@@ -4819,25 +4977,34 @@ function advanceToNextDay(passedOut) {
     const bonus = skillLvl("warmth") ? 5 : 0;
     state.happiness = clamp(state.happiness - decay + bonus, 0, 100);
   }
-  state.energy = sleptOnCouch ? Math.round(getMaxEnergy() * 0.8) : getMaxEnergy();
+  state.energy = state.houseLost
+    ? Math.round(getMaxEnergy() * 0.5)
+    : (sleptOnCouch ? Math.round(getMaxEnergy() * 0.8) : getMaxEnergy());
   state.stats.daysSurvived = state.day;
   state.weather = rollWeather();
-  generateDailyRequest();
+  if (!state.houseLost) generateDailyRequest();
+  else state.familyRequest = null;
 
-  // Queue Days 10/20 Collector at the doorstep, or roll today's random event (only body events show on waking!)
+  // Queue Days 10/20 Collector (at doorstep, or anywhere_outside if house is lost), or roll today's random event
   const isCollectorMorning = (state.day === 10 && !state.collectorVisits[10]) || (state.day === 20 && !state.collectorVisits[20]);
   let bodyEv = null;
   if (isCollectorMorning) {
-    state.queuedCollector = { day: state.day, trigger: "doorstep" };
+    state.queuedCollector = { day: state.day, trigger: state.houseLost ? "anywhere_outside" : "doorstep" };
   } else if (state.day > 1 && Math.random() < 0.60) {
     bodyEv = rollMorningEvent();
   }
 
   startTransition(() => {
-    state.player.map = "home";
-    state.player.x = 2; state.player.y = 2; state.player.dir = "right";
+    if (state.houseLost) {
+      state.player.map = "town";
+      state.player.x = 12; state.player.y = 11; state.player.dir = "down";
+    } else {
+      state.player.map = "home";
+      state.player.x = 2; state.player.y = 2; state.player.dir = "right";
+    }
     moveAnim.active = false;
-    if (sleptOnCouch) msgs.unshift("Day " + state.day + " — Slept on couch (80% E).");
+    if (state.houseLost) msgs.unshift("Day " + state.day + " — Slept rough on the bench (50% E).");
+    else if (sleptOnCouch) msgs.unshift("Day " + state.day + " — Slept on couch (80% E).");
     else msgs.unshift("Day " + state.day + " — 7:00 AM. Energy full!");
     saveGame();
     const afterWake = () => {
@@ -4852,10 +5019,12 @@ function advanceToNextDay(passedOut) {
 }
 
 // Record Casino / Scratcher game outcome
-function recordGameResult(bet, totalPayout, isWinBonusEligible) {
+function recordGameResult(bet, totalPayout, isWinBonusEligible, excludedBonusPay) {
   let payout = Math.round(totalPayout);
   if (isWinBonusEligible && payout > 0 && state.player.map === "casino4") {
-    payout = Math.round(payout * (1 + getPenthouseBonus()));
+    const excl = Math.max(0, Math.min(payout, Math.round(excludedBonusPay || 0)));
+    const elig = payout - excl;
+    if (elig > 0) payout = excl + Math.round(elig * (1 + getPenthouseBonus()));
   }
   state.cash += payout;
   const net = payout - bet;
@@ -4961,6 +5130,16 @@ function interact() {
   } else if (tile === "s") {
     sfx("select");
     say("PAWN & LOANS (West) · CASINO (North) · DINER & GAS (East)");
+  } else if (tile === ";" && mapId === "town") {
+    sfx("select");
+    if (state.houseLost) {
+      askChoice("SLEEP ON BENCH?", [
+        { label: "YES (50% E)", cb: () => advanceToNextDay(false) },
+        { label: "NOT YET", cb: () => {} }
+      ]);
+    } else {
+      say("A quiet park bench overlooking the pond.");
+    }
   } else if (tile === "t" && mapId === "home" && state.familyLeft) {
     say("An empty table. Elena's note still sits there...");
   } else if (["1","2","3","4","5","6","7","8","9","a"].includes(tile)) {
@@ -5094,6 +5273,17 @@ function drawMapScene(mapId, camOverrideX, camOverrideY, hidePlayer) {
     ctx.fillStyle = "#b8282c"; ctx.fillRect(mbx + 1, mby + 1, 7, 5);
     ctx.fillStyle = "#e05048"; ctx.fillRect(mbx + 2, mby + 2, 5, 2);
     ctx.fillStyle = "#f8d858"; ctx.fillRect(mbx + 6, mby + 2, 1, 2);
+
+    // SOLD sign in front yard when the house deed has expired
+    if (state && state.houseLost) {
+      const ssx = Math.round(1.95 * TILE - camX);
+      const ssy = Math.round(14.92 * TILE - camY);
+      ctx.fillStyle = "rgba(12,12,20,0.32)"; ctx.fillRect(ssx + 5, ssy + 12, 8, 2);
+      ctx.fillStyle = "#5c3c22"; ctx.fillRect(ssx + 8, ssy + 7, 2, 6);
+      ctx.fillStyle = "#181820"; ctx.fillRect(ssx, ssy, 18, 9);
+      ctx.fillStyle = "#c82428"; ctx.fillRect(ssx + 1, ssy + 1, 16, 7);
+      drawMicroText("SOLD", ssx + 9, ssy + 2, "#fff8e8", "center");
+    }
 
     // Readable dark lettering on solid sign bands for PAWN (+ gold coin accent), LOANS, DINER, GAS
     drawText("PAWN",  Math.round(3.6 * TILE - camX),  Math.round(3 * TILE + 5 - camY), "#281020", "center");
@@ -6002,6 +6192,10 @@ function getActiveEffectTags() {
   if (ef.noBedTonight) tags.push("COUCH(1N)");
   if (state.energyCapPenaltyDays > 0) tags.push("E-10(" + state.energyCapPenaltyDays + "D)");
   if (ef.freeBetToken > 0 && !ef.freeBetUsed) tags.push("TOK:$5K(1D)");
+  if (state.dinerFullMinutes > 0) {
+    const hrs = Math.max(1, Math.ceil(state.dinerFullMinutes / 60));
+    tags.push("FULL(" + hrs + "H)");
+  }
   if (state.shiftsPayHalved) tags.push("PAY/2(RUN)");
   if (state.billy && state.billy.luckyChip) tags.push("CHIP+1%");
   return tags;
@@ -6097,26 +6291,26 @@ function drawHelpMenu() {
     drawText("(PRESS A TO TOGGLE)", 12, 115, "#606070");
     drawText("B: BACK", 12, 126, "#505060");
   } else if (helpPage === 1) {
-    drawText("SCRATCHER ODDS (~70%):", 12, 25, "#982838");
-    drawText("$1:  1x 18.5%  2x 12%", 12, 37, "#141418");
-    drawText("     5x 3%  15x .5% 50x", 12, 46, "#505060");
-    drawText("$5:  1x 15.5%  2x 12%", 12, 58, "#141418");
-    drawText("     5x 3.5% 20x.4% 50x", 12, 67, "#505060");
-    drawText("$20: 1x 13%    2x 11%", 12, 79, "#141418");
-    drawText("     5x 4%  15x .6% 60x", 12, 88, "#505060");
-    drawText("$100:1x 10% 2x 7% 4x 3%", 12, 100, "#141418");
-    drawText("     10x1.2% 25x.4% 100x", 12, 109, "#986810");
+    drawText("SCRATCHER ODDS (~85%):", 12, 25, "#982838");
+    drawText("$1:  1x 20%   2x 13%", 12, 37, "#141418");
+    drawText("     5x 4.2% 15x.7% 50x", 12, 46, "#505060");
+    drawText("$5:  1x 17%   2x 13%", 12, 58, "#141418");
+    drawText("     5x 4.5% 20x.6% 50x", 12, 67, "#505060");
+    drawText("$20: 1x 15%   2x 12.5%", 12, 79, "#141418");
+    drawText("     5x 4.8% 15x.8% 60x", 12, 88, "#505060");
+    drawText("$100:1x 11% 2x 8% 4x4.5%", 12, 100, "#141418");
+    drawText("     10x1.5% 25x.5% 100x", 12, 109, "#986810");
     drawText("LUCK & SKILL BOOST ODDS", 12, 124, "#505060");
   } else {
     drawText("CASINO EDGE & PAYS:", 12, 25, "#982838");
     drawText("BJ: 3:2, D STANDS 17", 12, 36, "#141418");
     drawText("SLOTS: 777=100x ◆◆◆=250x", 12, 46, "#141418");
-    drawText("PLINKO: ~94-96% RTP", 12, 56, "#141418");
+    drawText("PLINKO: ~94-97% RTP", 12, 56, "#141418");
     drawText("MINES: 95% FAIR ODDS", 12, 66, "#141418");
     drawText("CRAPS: PASS/DP + FIELD", 12, 76, "#141418");
     drawText("POKER: JACKS+ (RF 250x)", 12, 86, "#141418");
     drawText("ROCKET: ~96% CRASH CURVE", 12, 96, "#141418");
-    drawText("4F PH: +" + Math.round(getPenthouseBonus()*100) + "% ALL WINS", 12, 110, "#986810");
+    drawText("4F PH: +" + fmtPctShort(getPenthouseBonus()) + " WINS", 12, 110, "#986810");
     drawText("B: BACK", 12, 124, "#505060");
   }
 }
@@ -6460,6 +6654,7 @@ function updateComputer() {
       state.cash -= cost;
       state.skills[sk.id] = lv + 1;
       if (sk.id === "stamina") state.energy = Math.min(getMaxEnergy(), state.energy + 20);
+      if (sk.id === "homebody") state.energy = Math.min(getMaxEnergy(), state.energy + 10);
       sfx("cash");
       saveGame();
     }
@@ -6724,7 +6919,7 @@ function drawComputer() {
     drawText("LUCK SHIFT: " + (lk>=0?"+":"") + lk.toFixed(2) + "%", 12, 68, lk>=0?"#187840":"#a82028");
     drawText("SHIFT PAY:  $" + getShiftPay(8) + "/8H" + (state.shiftsPayHalved ? " *" : ""), 12, 78, state.shiftsPayHalved ? "#a82028" : "#141418");
     drawText("SHIFTS/DAY: " + getMaxShifts(), 12, 88, "#141418");
-    drawText("PH BONUS:   +" + Math.round(getPenthouseBonus()*100) + "%", 12, 98, "#986810");
+    drawText("PH BONUS:   +" + fmtPctShort(getPenthouseBonus()), 12, 98, "#986810");
     drawText("HAPPINESS:  " + (state.familyLeft ? "LEFT" : Math.round(state.happiness)+"%"), 12, 108, "#141418");
     const chipTxt = state.billy && state.billy.luckyChip ? "CHIP:+1%L" : ("BILLY:" + (state.billy ? state.billy.wins : 0) + "/3");
     const glsTxt = state.equipment && state.equipment.blueLightGlasses ? " GLS" : "";
@@ -6794,6 +6989,7 @@ function openElevator() {
 
 // --- GAS STATION COUNTER, SHOP & ITEMS ---
 const SHOP_ITEMS = [
+  { id: "painkillers",      name: "PAINKILLERS",        shortName: "PAINKILLERS",   kind: "instant",    price: 10, noDailyLimit: true,                                      desc: "Restores +25 Energy. No daily limit." },
   { id: "onTheHouse",       name: "ON THE HOUSE",       shortName: "ON THE HOUSE",  kind: "consumable", invKey: "onTheHouse",     activeKey: "onTheHouseActive",      scalePct: 0.30, desc: "Next game FREE at floor max bet." },
   { id: "graveShift",       name: "GRAVE SHIFT",        shortName: "GRAVE SHIFT",   kind: "instant",    price: 15,                                                     desc: "Restores +30 Energy (1/day)." },
   { id: "doubleDownCola",   name: "DOUBLE DOWN COLA",   shortName: "DBL DOWN COLA", kind: "consumable", invKey: "doubleDownCola", activeKey: "doubleDownActive",      scalePct: 0.20, desc: "First win pays 2x (exp. at sleep)." },
@@ -6842,7 +7038,7 @@ function openShop() {
 }
 
 function isShopItemSoldOutToday(it) {
-  if (!it || it.kind === "equipment") return false;
+  if (!it || it.kind === "equipment" || it.noDailyLimit) return false;
   return !!(state.shopBoughtToday && state.shopBoughtToday[it.id]);
 }
 
@@ -6870,7 +7066,11 @@ function updateShop() {
       }
       if (!state.shopBoughtToday) state.shopBoughtToday = {};
       state.cash -= price;
-      if (it.id === "graveShift") {
+      if (it.id === "painkillers") {
+        state.energy = Math.min(getMaxEnergy(), state.energy + 25);
+        if (state.energy > 25) state.tiredWarned = false;
+        shopMsg = "+25 Energy! Anytime you need.";
+      } else if (it.id === "graveShift") {
         state.graveShiftBoughtToday = 1;
         state.shopBoughtToday.graveShift = true;
         state.energy = Math.min(getMaxEnergy(), state.energy + 30);
@@ -6920,11 +7120,11 @@ function drawShop() {
   drawText("SHOP", 9, 9, "#284898");
   drawText(fmtCompact(state.cash), W - 9, 9, "#187840", "right");
 
-  // Item list (6 items * 11px + 10px = 76px)
+  // Item list (7 items * 10px + 6px = 76px)
   drawBox(4, 22, W - 8, 76);
   for (let i = 0; i < SHOP_ITEMS.length; i++) {
     const it = SHOP_ITEMS[i];
-    const ry = 29 + i * 11;
+    const ry = 26 + i * 10;
     const price = getItemPrice(it.id);
     const ownedEquip = it.kind === "equipment" && state.equipment[it.equipKey];
     const soldOut = isShopItemSoldOutToday(it);
@@ -6952,6 +7152,8 @@ function drawShop() {
     drawText("OWNED", W - 9, 106, "#187840", "right");
   } else if (sel.id === "graveShift") {
     drawText("0/1 TODAY", W - 9, 106, "#505060", "right");
+  } else if (sel.id === "painkillers") {
+    drawText("$10 / ANYTIME", W - 9, 106, "#187840", "right");
   } else {
     drawText(fmtMoney(selPrice), W - 9, 106, "#187840", "right");
   }
@@ -7157,6 +7359,7 @@ function updateWorkShift(dt) {
     state.shiftsToday += 1;
     state.lastWorkedDay = state.day;
     state.minute += hours * 60;
+    if (state.dinerFullMinutes > 0) state.dinerFullMinutes = Math.max(0, state.dinerFullMinutes - hours * 60);
     sfx("cash");
     saveGame();
     if (state.minute >= 1440) {
@@ -7176,18 +7379,68 @@ function drawWorkShift() {
   if (workInfo) drawText("+$" + workInfo.pay + " (" + workInfo.hours + "H)", 80, 90, "#c8d0d8", "center");
 }
 
-// --- GAS STATION SCRATCHERS ---
-let scr = { mode: "menu", cursor: 0, tier: 0, syms: [0,1,2], revealed: 0, payout: 0, timer: 0 };
+// --- GAS STATION INTERACTIVE SCRATCHERS (Pixel-art scratch-off tickets) ---
+const SCR_PANEL = { x: 16, y: 38, w: 128, h: 54 };
+const SCR_CELL = 2;
+const SCR_COLS = Math.floor(SCR_PANEL.w / SCR_CELL); // 64
+const SCR_ROWS = Math.floor(SCR_PANEL.h / SCR_CELL); // 27
+const SCR_TOTAL_CELLS = SCR_COLS * SCR_ROWS;         // 1728
+const SCR_AUTO_REVEAL_PCT = 0.60;
+const SCR_THEMES = [
+  { name: "LUCKY BUCK",  bg: "#16482c", card: "#207244", trim: "#e8c448", inner: "#f6f0d8", badge: "#ffe868", titleCol: "#fff8d0" },
+  { name: "HOT FIVE",    bg: "#4a121c", card: "#8e2230", trim: "#f0c848", inner: "#f8eee0", badge: "#ffe868", titleCol: "#fff4d8" },
+  { name: "GOLD RUSH",   bg: "#102044", card: "#1c3c78", trim: "#ffe058", inner: "#f8f4e0", badge: "#ffe868", titleCol: "#fff8c8" },
+  { name: "HIGH ROLLER", bg: "#140c1c", card: "#2c1840", trim: "#ffe878", inner: "#f4f0f8", badge: "#ffe878", titleCol: "#fff4b8" }
+];
+
+let scr = {
+  mode: "menu",
+  cursor: 0,
+  tier: 0,
+  syms: [0, 1, 2],
+  payout: 0,
+  paidOut: false,
+  pendingPassOut: false,
+  mask: new Uint8Array(SCR_TOTAL_CELLS),
+  scratchedCells: 0,
+  dragging: false,
+  lastX: 0,
+  lastY: 0,
+  lastSfxAt: -1,
+  flecks: [],
+  revealFlourish: 0,
+  doneCursor: 0,
+  kbX: 28,
+  kbY: 54,
+  kbDir: 1,
+  kbActive: false
+};
+
 function openScratcher() {
   if (!hasEnergy(1)) { blockExhausted(); return; }
-  scr = { mode: "menu", cursor: 0, tier: 0, syms: [0,1,2], revealed: 0, payout: 0, timer: 0 };
+  scr.mode = "menu";
+  scr.cursor = 0;
+  scr.dragging = false;
+  scr.flecks = [];
+  scr.pendingPassOut = false;
   scene = "scratcher";
 }
+
 function buyScratcher(ti) {
   const t = SCRATCHER_TIERS[ti];
-  if (state.cash < t.price) { sfx("bump"); return; }
-  if (!hasEnergy(1)) { blockExhausted(); return; }
+  if (!t) return false;
+  if (state.cash < t.price) { sfx("bump"); return false; }
+  if (!hasEnergy(1)) { sfx("bump"); blockExhausted(); return false; }
+
+  // Cost & energy charged once at purchase (defer pass-out until ticket is revealed)
   state.cash -= t.price;
+  const eCost = getEnergyCost(1);
+  state.energy = Math.max(0, state.energy - eCost);
+  if (state.energy < 0.01) state.energy = 0;
+  if (state.energy <= 25 && state.energy > 0 && !state.tiredWarned) state.tiredWarned = true;
+  scr.pendingPassOut = (state.energy === 0);
+
+  // Result decided at purchase using ~85% RTP table + luck + scratcher skill
   const luckMult = 1 + getLuckShift() + skillLvl("scratch") * 0.03;
   const roll = Math.random();
   let acc = 0, win = null;
@@ -7199,7 +7452,6 @@ function buyScratcher(ti) {
   if (win) {
     syms = [win.sym, win.sym, win.sym];
   } else {
-    // Non-matching (40% near-miss pair for suspense)
     const a = Math.floor(Math.random() * 6);
     let b = Math.floor(Math.random() * 6);
     let c = Math.floor(Math.random() * 6);
@@ -7207,10 +7459,213 @@ function buyScratcher(ti) {
     while (a === b && b === c) c = (c + 1) % 6;
     syms = [a, b, c];
   }
-  scr.mode = "play"; scr.tier = ti; scr.syms = syms; scr.revealed = 0; scr.payout = win ? t.price * win.mult : 0; scr.timer = 0;
+
+  scr.mode = "play";
+  scr.tier = ti;
+  scr.syms = syms;
+  scr.payout = win ? t.price * win.mult : 0;
+  scr.paidOut = false;
+  scr.mask = new Uint8Array(SCR_TOTAL_CELLS);
+  scr.mask.fill(1);
+  scr.scratchedCells = 0;
+  scr.dragging = false;
+  scr.flecks = [];
+  scr.revealFlourish = 0;
+  scr.doneCursor = 0;
+  scr.kbX = SCR_PANEL.x + 12;
+  scr.kbY = SCR_PANEL.y + 12;
+  scr.kbDir = 1;
+  scr.kbActive = false;
   sfx("card");
+  saveGame();
+  return true;
 }
+
+function scratcherSpawnFlecks(gx, gy, count) {
+  const n = Math.min(count || 2, 16);
+  for (let i = 0; i < n; i++) {
+    if (scr.flecks.length >= 60) scr.flecks.shift();
+    scr.flecks.push({
+      x: gx + (Math.random() - 0.5) * 6,
+      y: gy + (Math.random() - 0.5) * 6,
+      vx: (Math.random() - 0.5) * 44,
+      vy: -14 - Math.random() * 24,
+      life: 0.30 + Math.random() * 0.28,
+      col: (i % 2 === 0) ? "#d8e0e8" : "#9aa6b2"
+    });
+  }
+}
+
+function scratcherEraseCircle(gx, gy, radiusPx) {
+  if (scr.mode !== "play") return 0;
+  const r = radiusPx || 8;
+  const cx = (gx - SCR_PANEL.x) / SCR_CELL;
+  const cy = (gy - SCR_PANEL.y) / SCR_CELL;
+  const rc = r / SCR_CELL;
+  const r2 = rc * rc;
+  const c0 = Math.max(0, Math.floor(cx - rc));
+  const c1 = Math.min(SCR_COLS - 1, Math.ceil(cx + rc));
+  const r0 = Math.max(0, Math.floor(cy - rc));
+  const r1 = Math.min(SCR_ROWS - 1, Math.ceil(cy + rc));
+  let erased = 0;
+  for (let row = r0; row <= r1; row++) {
+    const dy = row + 0.5 - cy;
+    const rowOff = row * SCR_COLS;
+    for (let col = c0; col <= c1; col++) {
+      const dx = col + 0.5 - cx;
+      if (dx * dx + dy * dy <= r2) {
+        const idx = rowOff + col;
+        if (scr.mask[idx] === 1) {
+          scr.mask[idx] = 0;
+          scr.scratchedCells++;
+          erased++;
+        }
+      }
+    }
+  }
+  return erased;
+}
+
+function scratcherScratchSegment(x0, y0, x1, y1) {
+  if (scr.mode !== "play") return;
+  const dx = x1 - x0, dy = y1 - y0;
+  const dist = Math.hypot(dx, dy);
+  const steps = Math.max(1, Math.ceil(dist / 3));
+  let totalErased = 0;
+  for (let i = 0; i <= steps; i++) {
+    const f = steps === 0 ? 1 : i / steps;
+    totalErased += scratcherEraseCircle(x0 + dx * f, y0 + dy * f, 8);
+  }
+  if (totalErased > 0) {
+    scratcherSpawnFlecks(x1, y1, Math.min(4, Math.ceil(totalErased / 5)));
+    if (globalTime - scr.lastSfxAt >= 0.075) {
+      scr.lastSfxAt = globalTime;
+      sfx("scratch");
+    }
+    if (scr.scratchedCells / SCR_TOTAL_CELLS >= SCR_AUTO_REVEAL_PCT) {
+      revealScratcher(true);
+    }
+  }
+}
+
+function revealScratcher(fromThreshold) {
+  if (scr.mode !== "play" || scr.paidOut) return;
+  scr.paidOut = true;
+  scr.dragging = false;
+  // Burst flecks from remaining foil for a crisp reveal flourish
+  for (let i = 0; i < 18; i++) {
+    const fx = SCR_PANEL.x + 8 + Math.random() * (SCR_PANEL.w - 16);
+    const fy = SCR_PANEL.y + 8 + Math.random() * (SCR_PANEL.h - 16);
+    scratcherSpawnFlecks(fx, fy, 1);
+  }
+  scr.mask.fill(0);
+  scr.scratchedCells = SCR_TOTAL_CELLS;
+  scr.revealFlourish = 0.45;
+  scr.mode = "done";
+  scr.doneCursor = 0;
+
+  const t = SCRATCHER_TIERS[scr.tier];
+  recordGameResult(t.price, scr.payout, false);
+  if (scr.payout > 0) {
+    if (scr.payout === t.price) sfx("win");
+    if (!state.settings.reduceFlash) triggerFlash("#ffe870", 0.22);
+  } else {
+    sfx("bump");
+  }
+  saveGame();
+}
+
+function scratcherCanBuyAnother() {
+  const t = SCRATCHER_TIERS[scr.tier];
+  return !!t && !scr.pendingPassOut && state.cash >= t.price && hasEnergy(1);
+}
+
+function scratcherExitDone() {
+  scr.dragging = false;
+  if (scr.pendingPassOut) {
+    scr.pendingPassOut = false;
+    scene = "overworld";
+    triggerPassOut();
+    return;
+  }
+  sfx("back");
+  scr.mode = "menu";
+}
+
+function scratcherHandlePointerDown(gx, gy) {
+  if (scene !== "scratcher") return false;
+  if (scr.mode === "menu") {
+    for (let i = 0; i < SCRATCHER_TIERS.length; i++) {
+      const y = 36 + i * 16;
+      if (gx >= 12 && gx <= 148 && gy >= y && gy < y + 14) {
+        scr.cursor = i;
+        buyScratcher(i);
+        return true;
+      }
+    }
+    if (gx >= 12 && gx <= 148 && gy >= 104 && gy <= 118) {
+      scr.cursor = 4;
+      helpPage = 1; helpReturn = "scratcher"; scene = "helpMenu"; sfx("select");
+      return true;
+    }
+    return true;
+  }
+  if (scr.mode === "play") {
+    // Tappable REVEAL button (x: 104..148, y: 114..132)
+    if (gx >= 104 && gx <= 148 && gy >= 114 && gy <= 132) {
+      sfx("select");
+      revealScratcher(false);
+      return true;
+    }
+    scr.dragging = true;
+    scr.kbActive = false;
+    scr.lastX = gx;
+    scr.lastY = gy;
+    scratcherScratchSegment(gx, gy, gx, gy);
+    return true;
+  }
+  if (scr.mode === "done") {
+    // BUY ANOTHER (x: 10..92, y: 115..133)
+    if (gx >= 10 && gx <= 92 && gy >= 115 && gy <= 133) {
+      scr.doneCursor = 0;
+      if (scratcherCanBuyAnother()) buyScratcher(scr.tier);
+      else sfx("bump");
+      return true;
+    }
+    // DONE (x: 96..150, y: 115..133)
+    if (gx >= 96 && gx <= 150 && gy >= 115 && gy <= 133) {
+      scr.doneCursor = 1;
+      scratcherExitDone();
+      return true;
+    }
+    return true;
+  }
+  return false;
+}
+
+function scratcherHandlePointerMove(gx, gy) {
+  if (scene !== "scratcher" || scr.mode !== "play" || !scr.dragging) return;
+  scratcherScratchSegment(scr.lastX, scr.lastY, gx, gy);
+  scr.lastX = gx;
+  scr.lastY = gy;
+}
+
+function scratcherHandlePointerUp() {
+  scr.dragging = false;
+}
+
 function updateScratcher(dt) {
+  // Animate flecks & reveal flourish
+  if (scr.revealFlourish > 0) scr.revealFlourish = Math.max(0, scr.revealFlourish - dt);
+  for (let i = scr.flecks.length - 1; i >= 0; i--) {
+    const f = scr.flecks[i];
+    f.life -= dt;
+    if (f.life <= 0) { scr.flecks.splice(i, 1); continue; }
+    f.x += f.vx * dt;
+    f.y += f.vy * dt;
+    f.vy += 95 * dt;
+  }
+
   if (scr.mode === "menu") {
     if (just.up) { scr.cursor = (scr.cursor + 4) % 5; sfx("cursor"); }
     if (just.down) { scr.cursor = (scr.cursor + 1) % 5; sfx("cursor"); }
@@ -7220,28 +7675,65 @@ function updateScratcher(dt) {
       else buyScratcher(scr.cursor);
     }
   } else if (scr.mode === "play") {
-    if (just.a || just.b) {
-      scr.revealed++; sfx("scratch");
-      if (scr.revealed >= 3) {
-        scr.mode = "done";
-        const t = SCRATCHER_TIERS[scr.tier];
-        recordGameResult(t.price, scr.payout, false);
-        spendEnergy(1);
+    // START (Enter) instantly triggers REVEAL button for keyboard/gamepad accessibility
+    if (just.start) {
+      sfx("select");
+      revealScratcher(false);
+      return;
+    }
+    // Keyboard directional scratching or holding/pressing A to sweep coin across foil
+    const prevX = scr.kbX, prevY = scr.kbY;
+    let moved = false;
+    const spd = 92;
+    if (held.left)  { scr.kbX -= spd * dt; moved = true; }
+    if (held.right) { scr.kbX += spd * dt; moved = true; }
+    if (held.up)    { scr.kbY -= spd * dt; moved = true; }
+    if (held.down)  { scr.kbY += spd * dt; moved = true; }
+    if (held.a || just.a) {
+      moved = true;
+      scr.kbX += scr.kbDir * 110 * dt;
+      if (scr.kbX >= SCR_PANEL.x + SCR_PANEL.w - 8) {
+        scr.kbX = SCR_PANEL.x + SCR_PANEL.w - 8;
+        scr.kbDir = -1;
+        scr.kbY += 12;
+      } else if (scr.kbX <= SCR_PANEL.x + 8) {
+        scr.kbX = SCR_PANEL.x + 8;
+        scr.kbDir = 1;
+        scr.kbY += 12;
       }
+      if (scr.kbY > SCR_PANEL.y + SCR_PANEL.h - 8) scr.kbY = SCR_PANEL.y + 10;
+    }
+    if (moved) {
+      scr.kbActive = true;
+      scr.kbX = clamp(scr.kbX, SCR_PANEL.x + 4, SCR_PANEL.x + SCR_PANEL.w - 4);
+      scr.kbY = clamp(scr.kbY, SCR_PANEL.y + 4, SCR_PANEL.y + SCR_PANEL.h - 4);
+      scratcherScratchSegment(prevX, prevY, scr.kbX, scr.kbY);
     }
   } else if (scr.mode === "done") {
-    if (just.a) { scr.mode = "menu"; sfx("cursor"); }
-    if (just.b) { scene = "overworld"; sfx("back"); }
+    if (just.left || just.right || just.up || just.down) {
+      scr.doneCursor = 1 - scr.doneCursor;
+      sfx("cursor");
+    }
+    if (just.b) { scratcherExitDone(); return; }
+    if (just.a || just.start) {
+      if (scr.doneCursor === 0) {
+        if (scratcherCanBuyAnother()) buyScratcher(scr.tier);
+        else sfx("bump");
+      } else {
+        scratcherExitDone();
+      }
+    }
   }
 }
-function drawScratcher() {
-  ctx.fillStyle = "#184830"; ctx.fillRect(0, 0, W, H);
-  drawBox(4, 4, W - 8, H - 8, "#f4f4e8", "#101818", "#388850");
-  drawText("LUCKY SCRATCH", 10, 10, "#186838");
-  drawText(fmtCompact(displayCash), W - 10, 10, "#187840", "right");
-  ctx.fillStyle = "#a8b8a8"; ctx.fillRect(10, 19, W - 20, 1);
 
+function drawScratcher() {
   if (scr.mode === "menu") {
+    ctx.fillStyle = "#184830"; ctx.fillRect(0, 0, W, H);
+    drawBox(4, 4, W - 8, H - 8, "#f4f4e8", "#101818", "#388850");
+    drawText("LUCKY SCRATCH", 10, 10, "#186838");
+    drawText(fmtCompact(displayCash), W - 10, 10, "#187840", "right");
+    ctx.fillStyle = "#a8b8a8"; ctx.fillRect(10, 19, W - 20, 1);
+
     drawText("MATCH 3 TO WIN (-1E)", 80, 26, "#505060", "center");
     SCRATCHER_TIERS.forEach((t, i) => {
       const y = 40 + i * 16;
@@ -7253,22 +7745,109 @@ function drawScratcher() {
     if (scr.cursor === 4) drawText("\u25B6", 16, 108, "#141418");
     drawText("VIEW ODDS / HELP", 26, 108, "#285098");
     drawText("A:BUY  B:EXIT", 80, 126, "#505060", "center");
+    return;
+  }
+
+  // Full-screen pixel-art scratch ticket
+  const t = SCRATCHER_TIERS[scr.tier];
+  const th = SCR_THEMES[scr.tier] || SCR_THEMES[0];
+  ctx.fillStyle = th.bg; ctx.fillRect(0, 0, W, H);
+
+  // Ticket body with decorative notched edges
+  drawBox(6, 4, W - 12, H - 8, th.card, "#101018", th.trim);
+  ctx.fillStyle = th.bg;
+  ctx.fillRect(5, 32, 4, 6); ctx.fillRect(W - 9, 32, 4, 6);
+  ctx.fillRect(5, 96, 4, 6); ctx.fillRect(W - 9, 96, 4, 6);
+
+  // Ticket header band: Tier name, price badge, cash
+  drawText(th.name, 13, 10, th.titleCol);
+  drawText(fmtCompact(displayCash), W - 13, 10, "#80f0a0", "right");
+  ctx.fillStyle = th.trim; ctx.fillRect(12, 19, W - 24, 1);
+  drawText("$" + t.price + " TICKET", 13, 24, th.badge);
+  drawText("TOP " + t.table[0].mult + "x", W - 13, 24, "#f8e898", "right");
+
+  // Underneath layer: prize panel with 3 symbol boxes + payout readout
+  const px = SCR_PANEL.x, py = SCR_PANEL.y, pw = SCR_PANEL.w, ph = SCR_PANEL.h;
+  ctx.fillStyle = "#181820"; ctx.fillRect(px - 2, py - 2, pw + 4, ph + 4);
+  ctx.fillStyle = th.inner; ctx.fillRect(px, py, pw, ph);
+
+  const isWin = scr.payout > 0;
+  for (let i = 0; i < 3; i++) {
+    const bx = px + 6 + i * 40;
+    const by = py + 4;
+    ctx.fillStyle = isWin && scr.mode === "done" ? "#fff4b0" : "#e8e2cc";
+    ctx.fillRect(bx, by, 36, 34);
+    ctx.fillStyle = "#b8ae90";
+    ctx.fillRect(bx, by, 36, 1); ctx.fillRect(bx, by + 33, 36, 1);
+    ctx.fillRect(bx, by, 1, 34); ctx.fillRect(bx + 35, by, 1, 34);
+    drawSymbol(scr.syms[i], bx + 6, by + 5, 2);
+  }
+  // Prize line inside scratchable area
+  ctx.fillStyle = isWin ? "#186838" : "#40404c";
+  ctx.fillRect(px + 6, py + 41, pw - 12, 10);
+  const prizeTxt = isWin ? ("WIN " + fmtMoney(scr.payout)) : "NO MATCH";
+  drawText(prizeTxt, 80, py + 43, isWin ? "#ffe868" : "#d0d0dc", "center");
+
+  // Silver scratch-off foil coating (drawn from 2px cell mask)
+  if (scr.mode === "play") {
+    for (let row = 0; row < SCR_ROWS; row++) {
+      const rowOff = row * SCR_COLS;
+      const ry = py + row * SCR_CELL;
+      for (let col = 0; col < SCR_COLS; col++) {
+        if (scr.mask[rowOff + col] === 1) {
+          const diag = (col + row) % 10;
+          ctx.fillStyle = diag < 2 ? "#cfd8e0" : ((col + row * 3) % 7 === 0 ? "#8a949e" : "#aeb8c2");
+          ctx.fillRect(px + col * SCR_CELL, ry, SCR_CELL, SCR_CELL);
+        }
+      }
+    }
+    // Faint "SCRATCH HERE" stamp over intact center foil
+    if (scr.scratchedCells < SCR_TOTAL_CELLS * 0.28) {
+      drawText("SCRATCH HERE", 80, py + 24, "#58626c", "center");
+    }
+    // Keyboard coin cursor when scratching via keyboard/d-pad
+    if (scr.kbActive) {
+      const kx = Math.round(scr.kbX), ky = Math.round(scr.kbY);
+      ctx.fillStyle = "#181820"; ctx.fillRect(kx - 4, ky - 4, 8, 8);
+      ctx.fillStyle = "#f8d848"; ctx.fillRect(kx - 3, ky - 3, 6, 6);
+      ctx.fillStyle = "#fff8b8"; ctx.fillRect(kx - 2, ky - 2, 2, 2);
+    }
+  } else if (scr.revealFlourish > 0 && !state.settings.reduceFlash) {
+    ctx.fillStyle = "rgba(255,248,196," + (scr.revealFlourish * 1.1).toFixed(2) + ")";
+    ctx.fillRect(px, py, pw, ph);
+  }
+
+  // Silver fleck particles
+  for (let i = 0; i < scr.flecks.length; i++) {
+    const f = scr.flecks[i];
+    ctx.fillStyle = f.col;
+    ctx.fillRect(Math.round(f.x), Math.round(f.y), 2, 2);
+  }
+
+  // Bottom bar: during play -> progress + REVEAL button; after reveal -> result + BUY ANOTHER / DONE
+  if (scr.mode === "play") {
+    const pct = Math.min(100, Math.round((scr.scratchedCells / (SCR_TOTAL_CELLS * SCR_AUTO_REVEAL_PCT)) * 100));
+    drawText("RUB TO SCRATCH!", 12, 100, th.titleCol);
+    drawBar(12, 118, 86, 6, pct / 100, "#ffe060", "#182028");
+    drawMicroText("DRAG OR A/ARROWS  ST:REVEAL", 12, 127, "#d8e0d8");
+    // Tappable/clickable REVEAL button
+    drawBox(104, 114, 44, 18, "#f0c840", "#141418", "#987018");
+    drawText("REVEAL", 126, 120, "#141418", "center");
   } else {
-    const t = SCRATCHER_TIERS[scr.tier];
-    drawText("$" + t.price + " TICKET", 80, 26, "#186838", "center");
-    for (let i = 0; i < 3; i++) {
-      const bx = 20 + i * 42;
-      drawBox(bx, 42, 36, 36, i < scr.revealed ? "#fff8e0" : "#98a4a8");
-      if (i < scr.revealed) drawSymbol(scr.syms[i], bx + 6, 48, 2);
-      else drawText("?", bx + 18, 57, "#303840", "center");
-    }
-    if (scr.mode === "play") {
-      drawText("PRESS A TO SCRATCH!", 80, 96, "#141418", "center");
+    if (scr.payout > 0) {
+      drawText("WON " + fmtMoney(scr.payout) + "!", 80, 100, "#ffe868", "center");
     } else {
-      if (scr.payout > 0) drawText("WIN! +" + fmtMoney(scr.payout), 80, 92, "#187840", "center");
-      else drawText("NO MATCH... -$"+t.price, 80, 92, "#a82028", "center");
-      drawText("A:AGAIN  B:EXIT", 80, 114, "#505060", "center");
+      drawText("No luck. Again?", 80, 100, "#f8c8c8", "center");
     }
+    const canAgain = scratcherCanBuyAnother();
+    // BUY ANOTHER button
+    const sel0 = scr.doneCursor === 0;
+    drawBox(10, 115, 82, 18, canAgain ? (sel0 ? "#ffe868" : "#f4f4e8") : "#6c6c74", "#141418", sel0 && canAgain ? "#186838" : "#505060");
+    drawText((sel0 ? "\u25B6" : "") + "BUY ANOTHER", 51, 121, canAgain ? "#141418" : "#b8b8c0", "center");
+    // DONE button
+    const sel1 = scr.doneCursor === 1;
+    drawBox(96, 115, 54, 18, sel1 ? "#ffe868" : "#f4f4e8", "#141418", sel1 ? "#186838" : "#505060");
+    drawText((sel1 ? "\u25B6" : "") + "DONE", 123, 121, "#141418", "center");
   }
 }
 
@@ -7482,7 +8061,7 @@ function drawCasinoHeader() {
 
   // Row 1: Game label (left), active item icons (center), cash (right)
   drawText(GAME_META[cg.type].label.slice(0, 9), 3, 2, f.accent);
-  const tag = cg.floor === 4 ? "+" + Math.round(getPenthouseBonus()*100) + "%" : "";
+  const tag = cg.floor === 4 ? "+" + fmtPctShort(getPenthouseBonus()) : "";
   drawText(fmtCompact(displayCash) + tag, W - 3, 2, "#80f0a0", "right");
 
   // Compact active item badges between title and cash
@@ -7542,8 +8121,9 @@ function drawBetFooter(extraHint) {
   }
 }
 
-function finishGame(payout, msg) {
+function finishGame(payout, msg, excludedPenthousePay) {
   let finalPay = Math.round(payout);
+  let exclPay = Math.max(0, Math.round(excludedPenthousePay || 0));
   const notes = [];
   let bonusLine = "";
 
@@ -7556,6 +8136,9 @@ function finishGame(payout, msg) {
   if (finalPay < cg.bet && !cg.isFreeBet && state.activeEffects && state.activeEffects.deadHeatActive) {
     state.activeEffects.deadHeatActive = false;
     finalPay = cg.bet;
+    if (cg.type === "roulette" && cg.data && Array.isArray(cg.data.bets) && cg.data.bets.length > 0 && cg.data.bets.every(rouletteIsEvenMoney)) {
+      exclPay = finalPay;
+    }
     msg = "DEAD HEAT! PUSH";
     notes.push("DEAD HEAT turned that loss into a push!");
     bonusLine = "REFUNDED " + fmtMoney(cg.bet);
@@ -7566,12 +8149,13 @@ function finishGame(payout, msg) {
     state.activeEffects.doubleDownActive = false;
     const extra = finalPay;
     finalPay = finalPay * 2;
+    exclPay = exclPay * 2;
     notes.push("DOUBLE DOWN COLA doubled your payout!");
     bonusLine = "COLA +" + fmtMoney(extra) + " BONUS!";
   }
 
   // Compute Penthouse bonus & record cash/stats (free bet doesn't count stake as loss)
-  const realPay = recordGameResult(cg.isFreeBet ? 0 : cg.bet, finalPay, true);
+  const realPay = recordGameResult(cg.isFreeBet ? 0 : cg.bet, finalPay, true, exclPay);
   cg.lastPay = realPay;
   cg.lastNet = cg.isFreeBet ? realPay : (realPay - cg.bet);
   cg.msg = notes.length > 0 ? (msg.slice(0, 26)) : msg;
@@ -8021,12 +8605,14 @@ function slotsDraw() {
   } else drawBetFooter();
 }
 
-// ---------- 8.3 PLINKO (Multi-Ball Drop Mode) ----------
-// Tuned 8-row payouts (binomial C(8,k)/256) => ~94-96% RTP
+// ---------- 8.3 PLINKO (Multi-Ball Drop Mode, 10 Rows / 11 Slots) ----------
+// Tuned 10-row payouts (binomial C(10,k)/1024) => ~95-96% RTP across all 3 risk levels
+const PLINKO_ROWS = 10;
+const PLINKO_SLOTS = 11;
 const PLINKO_RISK = [
-  { name: "LOW",  mults: [10, 2.5, 1.3, 0.7, 0.5, 0.7, 1.3, 2.5, 10] },
-  { name: "MED",  mults: [20, 3.2, 1.3, 0.5, 0.3, 0.5, 1.3, 3.2, 20] },
-  { name: "HIGH", mults: [50, 3.0, 0.8, 0.3, 0.2, 0.3, 0.8, 3.0, 50] }
+  { name: "LOW",  mults: [10, 3.0, 1.6, 1.1, 0.8, 0.6, 0.8, 1.1, 1.6, 3.0, 10] },
+  { name: "MED",  mults: [25, 6.0, 2.1, 1.1, 0.6, 0.4, 0.6, 1.1, 2.1, 6.0, 25] },
+  { name: "HIGH", mults: [250, 8.2, 1.2, 0.4, 0.2, 0.1, 0.2, 0.4, 1.2, 8.2, 250] }
 ];
 const PLINKO_MAX_BALLS = 10;
 
@@ -8040,7 +8626,7 @@ function plinkoEnterDropMode() {
   cg.data = {
     risk,
     balls: [],
-    slotFlash: new Array(9).fill(0),
+    slotFlash: new Array(PLINKO_SLOTS).fill(0),
     recent,
     exiting: false,
     menuOpen: false,
@@ -8088,12 +8674,12 @@ function plinkoTryDrop() {
     if (state.energy <= 25 && state.energy > 0 && !state.tiredWarned) state.tiredWarned = true;
     if (state.energy === 0) d.pendingPassOut = true;
   }
-  // Independent 8-row path with existing luck shift formula
+  // Independent 10-row path with existing luck shift formula
   const lk = getLuckShift();
   const path = [];
-  let pos = 4;
-  for (let r = 0; r < 8; r++) {
-    const bias = pos < 4 ? -(lk * 0.8) : pos > 4 ? (lk * 0.8) : 0;
+  let pos = 5;
+  for (let r = 0; r < PLINKO_ROWS; r++) {
+    const bias = pos < 5 ? -(lk * 0.8) : pos > 5 ? (lk * 0.8) : 0;
     const goRight = Math.random() < (0.5 + bias);
     path.push(goRight ? 1 : -1);
     pos += goRight ? 0.5 : -0.5;
@@ -8109,7 +8695,7 @@ function plinkoTryDrop() {
     bx: 80,
     by: 23,
     slot: Math.round(pos),
-    xOff: (Math.random() - 0.5) * 2.4
+    xOff: (Math.random() - 0.5) * 2.0
   });
   sfx("select");
   return true;
@@ -8185,13 +8771,13 @@ function plinkoHandlePointer(gx, gy) {
 }
 function plinkoUpdate(dt) {
   const d = cg.data;
-  for (let i = 0; i < 9; i++) {
+  for (let i = 0; i < PLINKO_SLOTS; i++) {
     if (d.slotFlash[i] > 0) d.slotFlash[i] = Math.max(0, d.slotFlash[i] - dt);
   }
   // Update all balls independently & concurrently
   for (let i = d.balls.length - 1; i >= 0; i--) {
     const b = d.balls[i];
-    b.t += dt * 5.2;
+    b.t += dt * 6.4;
     if (b.t >= 1) {
       b.t -= 1;
       if (globalTime - d.lastPegSfxAt >= 0.035) {
@@ -8199,7 +8785,7 @@ function plinkoUpdate(dt) {
         sfx("peg", b.row);
       }
       b.row++;
-      if (b.row >= 8) {
+      if (b.row >= PLINKO_ROWS) {
         const m = PLINKO_RISK[b.risk].mults[b.slot];
         d.balls.splice(i, 1);
         plinkoSettleBall(b, m);
@@ -8207,10 +8793,10 @@ function plinkoUpdate(dt) {
       }
     }
     let x = 80;
-    for (let k = 0; k < b.row; k++) x += b.path[k] * 7;
+    for (let k = 0; k < b.row; k++) x += b.path[k] * 6.5;
     const dir = b.path[b.row] || 0;
-    b.bx = x + dir * 7 * b.t + b.xOff;
-    b.by = 23 + b.row * 7 + b.t * 7 - Math.sin(b.t * Math.PI) * 3.0;
+    b.bx = x + dir * 6.5 * b.t + b.xOff;
+    b.by = 23 + b.row * 5.3 + b.t * 5.3 - Math.sin(b.t * Math.PI) * 2.4;
   }
   // Deferred exhaustion pass-out once all balls in play have paid out
   if (d.pendingPassOut && d.balls.length === 0) {
@@ -8254,25 +8840,25 @@ function plinkoDraw() {
     drawText(bLabel, W - 6, 19, balls.length > 0 ? "#80f0a0" : "#d8e0f0", "right");
   }
 
-  // Draw pegs (8 rows)
-  for (let r = 0; r < 8; r++) {
+  // Draw pegs (10 rows)
+  for (let r = 0; r < PLINKO_ROWS; r++) {
     const count = r + 2;
-    const py = 27 + r * 7;
-    const startX = 80 - ((count - 1) * 14) / 2;
+    const py = Math.round(26 + r * 5.3);
+    const startX = 80 - ((count - 1) * 13) / 2;
     for (let c = 0; c < count; c++) {
       ctx.fillStyle = "#f0f0e8";
-      ctx.fillRect(Math.round(startX + c * 14) - 1, py, 2, 2);
+      ctx.fillRect(Math.round(startX + c * 13) - 1, py, 2, 2);
     }
   }
-  // Draw 9 payout slots (always visible)
-  for (let i = 0; i < 9; i++) {
-    const sx = 80 - 4 * 14 + i * 14 - 6;
+  // Draw 11 payout slots (always visible)
+  for (let i = 0; i < PLINKO_SLOTS; i++) {
+    const sx = Math.round(80 + (i - 5) * 13) - 6;
     const m = info.mults[i];
     const hit = (slotFlash[i] || 0) > 0;
     ctx.fillStyle = hit ? "#ffe868" : (m >= 10 ? "#c82830" : m >= 1.2 ? "#d88020" : "#304868");
-    ctx.fillRect(Math.round(sx), 81, 13, 10);
-    const lbl = m >= 10 ? String(m) : (m < 1 ? "." + Math.round(m * 10) : (m % 1 ? String(m).slice(0,3) : m + "x"));
-    drawText(lbl.slice(0, 2), Math.round(sx) + 6, 83, hit ? "#141418" : "#f8f8f0", "center");
+    ctx.fillRect(sx, 81, 12, 10);
+    const lbl = m >= 10 ? String(m) : (m < 1 ? "." + Math.round(m * 10) : (m % 1 ? String(m) : m + "x"));
+    drawMicroText(lbl, sx + 6, 84, hit ? "#141418" : "#f8f8f0", "center");
   }
 
   // Draw all active balls concurrently
@@ -8757,16 +9343,23 @@ function rouletteBetMult(bet) {
   return 2; // 1:1 + stake
 }
 
+function rouletteIsEvenMoney(bet) {
+  return bet.type === "red" || bet.type === "black" || bet.type === "even" || bet.type === "odd" || bet.type === "low" || bet.type === "high";
+}
+
 function rouletteCalcPayout(bets, winNum) {
-  let total = 0;
+  let total = 0, evenPay = 0, nonEvenPay = 0;
   const hits = [];
   for (const b of bets) {
     if (rouletteBetWins(b, winNum)) {
-      total += b.amt * rouletteBetMult(b);
+      const p = b.amt * rouletteBetMult(b);
+      total += p;
+      if (rouletteIsEvenMoney(b)) evenPay += p;
+      else nonEvenPay += p;
       hits.push(b.key);
     }
   }
-  return { total, hits };
+  return { total, hits, evenPay, nonEvenPay };
 }
 
 function rouletteBetLabel(b) {
@@ -9028,7 +9621,7 @@ function rouletteUpdate(dt) {
       const colTxt = rouletteColor(d.winNum).toUpperCase();
       const msg = d.winNum + " " + colTxt + (res.total > cg.bet ? "! WIN" : res.total > 0 ? "! HIT" : "! LOSE");
       d.totalPay = res.total;
-      finishGame(res.total, msg);
+      finishGame(res.total, msg, res.evenPay);
     }
   }
 }
@@ -9143,14 +9736,14 @@ function rouletteDraw() {
   }
 }
 
-// ---------- 8.9 BIG SIX WHEEL (PREMIUM FLOOR 2+, 54 REAL SEGMENTS) ----------
+// ---------- 8.9 BIG SIX WHEEL (PREMIUM FLOOR 2+, 54 REAL SEGMENTS, 89-91% RTP) ----------
 const BIGSIX_OPTS = [
-  { id: "1",     label: "$1",    mult: 1,  col: "#f0d040", txt: "#141418", count: 24 },
-  { id: "2",     label: "$2",    mult: 2,  col: "#3888e0", txt: "#f8f8f0", count: 15 },
-  { id: "5",     label: "$5",    mult: 5,  col: "#d83838", txt: "#f8f8f0", count: 7 },
-  { id: "10",    label: "$10",   mult: 10, col: "#30a858", txt: "#f8f8f0", count: 4 },
-  { id: "20",    label: "$20",   mult: 20, col: "#8848c8", txt: "#f8f8f0", count: 2 },
-  { id: "JOKER", label: "JOKER", mult: 40, col: "#f89020", txt: "#141418", count: 1 }
+  { id: "1",     label: "$1",    mult: 1,   col: "#f0d040", txt: "#141418", count: 24 },
+  { id: "2",     label: "$2",    mult: 2.2, col: "#3888e0", txt: "#f8f8f0", count: 15 },
+  { id: "5",     label: "$5",    mult: 6,   col: "#d83838", txt: "#f8f8f0", count: 7 },
+  { id: "10",    label: "$10",   mult: 11,  col: "#30a858", txt: "#f8f8f0", count: 4 },
+  { id: "20",    label: "$20",   mult: 23,  col: "#8848c8", txt: "#f8f8f0", count: 2 },
+  { id: "JOKER", label: "JOKER", mult: 48,  col: "#f89020", txt: "#141418", count: 1 }
 ];
 // Authentic 54-segment Big Six wheel distribution (24x$1, 15x$2, 7x$5, 4x$10, 2x$20, 1xJOKER, 1xSTAR)
 function buildBigSixSegments() {
@@ -9175,7 +9768,7 @@ function bigsixCalcPayout(pickId, landedId, bet) {
   if (pickId !== landedId) return 0;
   const opt = BIGSIX_OPTS.find(o => o.id === pickId);
   if (!opt) return 0;
-  return bet * (opt.mult + 1); // pays mult:1 + original stake
+  return Math.round(bet * (opt.mult + 1)); // pays mult:1 + original stake
 }
 
 function bigsixStart() {
@@ -9213,7 +9806,7 @@ function bigsixUpdate(dt) {
   if (p >= 1) {
     const pickOpt = BIGSIX_OPTS[d.pick || 0];
     const pay = bigsixCalcPayout(pickOpt.id, d.landed, cg.bet);
-    const msg = d.landed === "JOKER" ? "JOKER! " + (pay > 0 ? "40:1 JACKPOT!" : "NO MATCH")
+    const msg = d.landed === "JOKER" ? "JOKER! " + (pay > 0 ? pickOpt.mult + ":1 JACKPOT!" : "NO MATCH")
       : (pay > 0 ? d.landed + " HIT! " + pickOpt.mult + ":1" : "HIT " + (d.landed === "STAR" ? "STAR" : "$" + d.landed));
     finishGame(pay, msg);
   }
@@ -9578,6 +10171,9 @@ function triggerCollectorVisit(dayNum, afterCb) {
       { s: "VANCE", t: "Pay every last dollar before twelve, or everything is mine." }
     ];
     outcome = "1HR LEFT";
+  }
+  if (state.houseLost) {
+    lines.splice(1, 0, { s: "VANCE", t: "Sleeping on a park bench now? You sold the roof right over your own head." });
   }
 
   let applied = false;
@@ -9968,6 +10564,7 @@ function getEventById(id) {
 // doorstep, town, and casino events are queued silently in state for world delivery.
 function rollMorningEvent() {
   const pool = MORNING_EVENTS.filter(ev => {
+    if (state.houseLost && (ev.trigger === "doorstep" || ev.npc === "elena" || ev.npc === "toby" || ev.npc === "family")) return false;
     if (ev.cond && !ev.cond()) return false;
     const last = state.eventRecent[ev.id];
     if (last !== undefined && state.day - last < 5) return false;
@@ -10481,13 +11078,16 @@ function getBillyTaunt() {
   ][state.day % 3];
 }
 
+// Billy Doyle stake caps relative to unlocked casino floor (not cash)
+const BILLY_FLOOR_CAP = { 1: 100, 2: 1000, 3: 10000, 4: 50000 };
+function getBillyStakeCap() {
+  return BILLY_FLOOR_CAP[getHighestUnlockedFloor()] || 100;
+}
 function getBillyProposedBet() {
-  const fl = getHighestUnlockedFloor();
-  const f = FLOORS[fl];
+  const cap = getBillyStakeCap();
   if (state.cash < 10) return 0;
-  const raw = Math.floor(state.cash * 0.12);
-  const clamped = clamp(raw, Math.min(f.minBet, Math.floor(state.cash)), Math.min(f.maxBet, Math.floor(state.cash)));
-  return Math.max(10, Math.min(Math.floor(state.cash), clamped));
+  const base = Math.max(10, Math.floor(cap * 0.5));
+  return Math.max(10, Math.min(Math.floor(state.cash), base));
 }
 
 function giveBillyStockTip() {
@@ -10514,9 +11114,10 @@ function openBillyDoyle() {
   const offerChallenge = () => {
     const opts = [];
     const bet = getBillyProposedBet();
+    const raiseAmt = Math.min(Math.floor(state.cash), getBillyStakeCap());
     if (state.billy.challengeDay !== state.day && bet >= 10) {
       opts.push({ label: "PLAY " + fmtCompact(bet), cb: () => startBillyDuel(bet) });
-      if (bet * 2 <= state.cash) opts.push({ label: "RAISE " + fmtCompact(bet * 2), cb: () => startBillyDuel(bet * 2) });
+      if (raiseAmt > bet) opts.push({ label: "RAISE " + fmtCompact(raiseAmt), cb: () => startBillyDuel(raiseAmt) });
     }
     opts.push({ label: state.billy.tipDay === state.day ? "TIP (USED)" : "STOCK TIP?", dim: state.billy.tipDay === state.day, cb: () => giveBillyStockTip() });
     opts.push({ label: "LEAVE", cb: () => {
@@ -10546,7 +11147,7 @@ function openBillyDoyle() {
 }
 
 function startBillyDuel(bet) {
-  const actualBet = Math.min(bet, Math.floor(state.cash));
+  const actualBet = Math.min(bet, getBillyStakeCap(), Math.floor(state.cash));
   if (actualBet <= 0) { say({ s: "BILLY", t: "No cash, no game." }); return; }
   state.cash -= actualBet;
   state.billy.challengeDay = state.day;
@@ -10567,18 +11168,63 @@ function duelScoreVsDealer(handVal, dealerVal) {
   return 0;
 }
 
+function getBillyWinChance() {
+  const luckBonus = clamp(getLuckShift(), -0.02, 0.02);
+  return clamp(0.50 + luckBonus, 0.48, 0.52);
+}
+
 function finishBillyDuel() {
-  while (bjVal(duel.billy) < 17) duel.billy.push(duel.deck.pop());
-  while (bjVal(duel.dealer) < 17) duel.dealer.push(duel.deck.pop());
-  const yv = bjVal(duel.you), bv = bjVal(duel.billy), dv = bjVal(duel.dealer);
-  const ys = duelScoreVsDealer(yv, dv);
-  const bs = duelScoreVsDealer(bv, dv);
-  let winner = "tie";
-  if (ys > bs) winner = "you";
-  else if (bs > ys) winner = "billy";
-  else if (ys !== -1 && bs !== -1) {
-    if (yv > bv) winner = "you";
-    else if (bv > yv) winner = "billy";
+  const yv = bjVal(duel.you);
+  let winner = "billy";
+
+  if (yv > 21) {
+    // Player busted: draw normally; Billy wins unless he also busts (tie)
+    while (bjVal(duel.billy) < 17) duel.billy.push(duel.deck.pop());
+    while (bjVal(duel.dealer) < 17) duel.dealer.push(duel.deck.pop());
+    winner = bjVal(duel.billy) > 21 ? "tie" : "billy";
+  } else {
+    // Fair 50% baseline before luck (+max 2% from luck), matching displayed hands to outcome
+    const target = Math.random() < getBillyWinChance() ? "you" : "billy";
+    const evalOutcome = (bHand, dHand) => {
+      const bv = bjVal(bHand), dv = bjVal(dHand);
+      const ys = duelScoreVsDealer(yv, dv);
+      const bs = duelScoreVsDealer(bv, dv);
+      if (ys > bs) return "you";
+      if (bs > ys) return "billy";
+      if (ys !== -1 && bs !== -1) {
+        if (yv > bv) return "you";
+        if (bv > yv) return "billy";
+      }
+      return "tie";
+    };
+    let found = false;
+    const baseBilly = duel.billy.slice();
+    const baseDealer = duel.dealer.slice();
+    for (let attempt = 0; attempt < 64; attempt++) {
+      const simDeck = attempt === 0 ? duel.deck.slice() : makeDeck();
+      const bH = attempt === 0 ? baseBilly.slice() : [baseBilly[0], simDeck.pop()];
+      const dH = attempt === 0 ? baseDealer.slice() : [baseDealer[0], simDeck.pop()];
+      while (bjVal(bH) < 17 && simDeck.length > 0) bH.push(simDeck.pop());
+      while (bjVal(dH) < 17 && simDeck.length > 0) dH.push(simDeck.pop());
+      if (evalOutcome(bH, dH) === target) {
+        duel.billy = bH;
+        duel.dealer = dH;
+        found = true;
+        break;
+      }
+    }
+    if (!found) {
+      if (target === "you") {
+        // Dealer stands 17-20 or busts, Billy busts or sits lower
+        duel.billy = [{ r: 10, s: 1 }, { r: 6, s: 2 }, { r: 9, s: 0 }];
+        duel.dealer = [{ r: 10, s: 3 }, { r: 6, s: 0 }, { r: 8, s: 1 }];
+      } else {
+        // Billy hits 21, Dealer stands 18
+        duel.billy = [{ r: 1, s: 0 }, { r: 13, s: 3 }];
+        duel.dealer = [{ r: 10, s: 2 }, { r: 8, s: 1 }];
+      }
+    }
+    winner = target;
   }
 
   state.stats.gamesPlayed += 1;
@@ -10956,6 +11602,9 @@ function tick(ts) {
     const clockRuns = (scene === "overworld" && !dlgActive() && !choiceActive()) || (scene === "casinoGame" && cg && cg.phase === "play");
     if (clockRuns) {
       state.minute += dt;
+      if (state.dinerFullMinutes > 0) {
+        state.dinerFullMinutes = Math.max(0, state.dinerFullMinutes - dt);
+      }
       // Coffin Keychain counts real-clock game minutes across sleep (24h = 1440m)
       if (state.activeEffects && state.activeEffects.coffinKeychainMinutes > 0) {
         state.activeEffects.coffinKeychainMinutes = Math.max(0, state.activeEffects.coffinKeychainMinutes - dt);
