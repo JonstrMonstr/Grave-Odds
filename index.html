@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <title>Grave Odds</title>
 <meta name="description" content="A Game Boy Color style top-down casino survival RPG. Pay off a $10,000,000 debt in 30 days." />
 <meta property="og:title" content="Grave Odds" />
@@ -10,17 +10,31 @@
 <meta property="og:type" content="website" />
 <meta name="twitter:card" content="summary_large_image" />
 <style>
-  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; user-select: none; -webkit-user-select: none; }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
   html, body {
     margin: 0; padding: 0; width: 100%; height: 100%;
     overflow: hidden; background: #141418; color: #c8c8d0;
     font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
     display: flex; flex-direction: column; align-items: center; justify-content: center;
+    touch-action: none;
+    -webkit-user-select: none;
+    user-select: none;
+    -webkit-touch-callout: none;
+    overscroll-behavior: none;
+  }
+  body {
+    position: fixed;
+    top: 0; left: 0; right: 0; bottom: 0;
   }
   #shell {
     width: 100%; height: 100%;
     display: flex; flex-direction: column; align-items: center; justify-content: center;
     gap: 10px; padding: 8px;
+    touch-action: none;
+    -webkit-user-select: none;
+    user-select: none;
+    -webkit-touch-callout: none;
+    overscroll-behavior: none;
   }
   #bezel {
     background: #23232a;
@@ -39,6 +53,10 @@
     image-rendering: crisp-edges;
     cursor: pointer;
     touch-action: none;
+    -webkit-user-select: none;
+    user-select: none;
+    -webkit-touch-callout: none;
+    overscroll-behavior: none;
   }
   #hint {
     font-size: 11px; letter-spacing: 0.04em; color: #7a7a88;
@@ -50,12 +68,20 @@
     align-items: center; justify-content: space-between;
     padding: 6px 12px 2px; gap: 8px;
     touch-action: none;
+    -webkit-user-select: none;
+    user-select: none;
+    -webkit-touch-callout: none;
+    overscroll-behavior: none;
   }
   body.touch-mode #touch { display: flex; }
   body.touch-mode #hint { display: none; }
   .dpad {
     position: relative; width: 126px; height: 126px; flex-shrink: 0;
     touch-action: none;
+    -webkit-user-select: none;
+    user-select: none;
+    -webkit-touch-callout: none;
+    overscroll-behavior: none;
   }
   .dpad-btn {
     position: absolute; width: 42px; height: 42px;
@@ -63,6 +89,11 @@
     color: #b8b8c4; font-size: 16px;
     display: flex; align-items: center; justify-content: center;
     border-radius: 6px; padding: 0;
+    touch-action: none;
+    -webkit-user-select: none;
+    user-select: none;
+    -webkit-touch-callout: none;
+    overscroll-behavior: none;
   }
   .dpad-btn.active { background: #525264; color: #fff; }
   .dpad-up { left: 42px; top: 0; border-radius: 6px 6px 2px 2px; }
@@ -76,6 +107,10 @@
     font-size: 11px; font-weight: 700; letter-spacing: 0.08em;
     padding: 9px 14px; border-radius: 16px; min-width: 72px;
     touch-action: none;
+    -webkit-user-select: none;
+    user-select: none;
+    -webkit-touch-callout: none;
+    overscroll-behavior: none;
   }
   .pill-btn.active { background: #505060; color: #fff; }
   .ab-wrap {
@@ -87,7 +122,12 @@
     border: 2px solid #582834; background: #8f2842; color: #fff;
     font-size: 16px; font-weight: 700;
     display: flex; align-items: center; justify-content: center;
-    box-shadow: 0 3px 0 #42121f; touch-action: none;
+    box-shadow: 0 3px 0 #42121f;
+    touch-action: none;
+    -webkit-user-select: none;
+    user-select: none;
+    -webkit-touch-callout: none;
+    overscroll-behavior: none;
   }
   .ab-btn.b-btn { background: #363644; border-color: #4d4d60; box-shadow: 0 3px 0 #1c1c24; transform: translateY(10px); }
   .ab-btn.active { filter: brightness(1.3); transform: translateY(2px); }
@@ -446,9 +486,24 @@ window.addEventListener("keyup", (e) => {
 });
 window.addEventListener("blur", clearInputs);
 
-// Touch D-pad with smooth thumb-slide tracking
+// Prevent iOS Safari zoom, scroll, double-tap zoom, and pinch gestures
+const shellEl = document.getElementById("shell");
+shellEl.addEventListener("touchstart", (e) => { e.preventDefault(); }, { passive: false });
+shellEl.addEventListener("touchmove", (e) => { e.preventDefault(); }, { passive: false });
+let lastTouchEndTime = 0;
+document.addEventListener("touchend", (e) => {
+  const now = Date.now();
+  if (now - lastTouchEndTime <= 300) {
+    e.preventDefault();
+  }
+  lastTouchEndTime = now;
+}, { passive: false });
+document.addEventListener("gesturestart", (e) => e.preventDefault());
+
+// Touch D-pad with multi-touch identifier tracking and smooth thumb-slide
 const dpadEl = document.getElementById("dpad");
-let dpadPtr = null;
+let dpadTouchId = null;
+let dpadMouseDown = false;
 function setDpadDir(dir) {
   ["up", "down", "left", "right"].forEach((d) => {
     const el = dpadEl.querySelector('[data-dir="' + d + '"]');
@@ -461,42 +516,104 @@ function setDpadDir(dir) {
     }
   });
 }
-function evalDpad(e) {
+function evalDpad(pt) {
   const r = dpadEl.getBoundingClientRect();
-  const dx = e.clientX - (r.left + r.width / 2);
-  const dy = e.clientY - (r.top + r.height / 2);
+  const dx = pt.clientX - (r.left + r.width / 2);
+  const dy = pt.clientY - (r.top + r.height / 2);
   if (Math.hypot(dx, dy) < 12) return null;
   if (Math.abs(dx) > Math.abs(dy)) return dx > 0 ? "right" : "left";
   return dy > 0 ? "down" : "up";
 }
+function findTouchById(list, id) {
+  for (let i = 0; i < list.length; i++) {
+    if (list[i].identifier === id) return list[i];
+  }
+  return null;
+}
+dpadEl.addEventListener("touchstart", (e) => {
+  e.preventDefault();
+  if (!document.body.classList.contains("touch-mode")) {
+    document.body.classList.add("touch-mode");
+    resizeCanvas();
+  }
+  if (dpadTouchId === null && e.changedTouches.length > 0) {
+    const t = e.changedTouches[0];
+    dpadTouchId = t.identifier;
+    setDpadDir(evalDpad(t));
+  }
+}, { passive: false });
+dpadEl.addEventListener("touchmove", (e) => {
+  e.preventDefault();
+  if (dpadTouchId === null) return;
+  const t = findTouchById(e.touches, dpadTouchId);
+  if (t) setDpadDir(evalDpad(t));
+}, { passive: false });
+const endDpadTouch = (e) => {
+  if (dpadTouchId === null) return;
+  if (findTouchById(e.changedTouches, dpadTouchId)) {
+    dpadTouchId = null;
+    setDpadDir(null);
+  }
+};
+dpadEl.addEventListener("touchend", endDpadTouch, { passive: false });
+dpadEl.addEventListener("touchcancel", endDpadTouch, { passive: false });
+// Mouse fallback for desktop testing
 dpadEl.addEventListener("pointerdown", (e) => {
-  e.preventDefault(); dpadPtr = e.pointerId;
+  if (e.pointerType === "touch") return;
+  e.preventDefault(); dpadMouseDown = true;
   dpadEl.setPointerCapture(e.pointerId);
   setDpadDir(evalDpad(e));
 });
 dpadEl.addEventListener("pointermove", (e) => {
-  if (e.pointerId !== dpadPtr) return;
+  if (e.pointerType === "touch" || !dpadMouseDown) return;
   e.preventDefault();
   setDpadDir(evalDpad(e));
 });
-const endDpad = (e) => {
-  if (e.pointerId !== dpadPtr) return;
-  dpadPtr = null; setDpadDir(null);
+const endDpadMouse = (e) => {
+  if (e.pointerType === "touch" || !dpadMouseDown) return;
+  dpadMouseDown = false; setDpadDir(null);
 };
-dpadEl.addEventListener("pointerup", endDpad);
-dpadEl.addEventListener("pointercancel", endDpad);
+dpadEl.addEventListener("pointerup", endDpadMouse);
+dpadEl.addEventListener("pointercancel", endDpadMouse);
 
+// Action buttons (A, B, Start) with independent multi-touch tracking
 document.querySelectorAll("[data-btn]").forEach((el) => {
   const b = el.dataset.btn;
+  const activeTouches = new Set();
+  el.addEventListener("touchstart", (e) => {
+    e.preventDefault();
+    for (let i = 0; i < e.changedTouches.length; i++) {
+      activeTouches.add(e.changedTouches[i].identifier);
+    }
+    el.classList.add("active");
+    if (!held[b]) pressBtn(b);
+  }, { passive: false });
+  const endBtnTouch = (e) => {
+    for (let i = 0; i < e.changedTouches.length; i++) {
+      activeTouches.delete(e.changedTouches[i].identifier);
+    }
+    if (activeTouches.size === 0) {
+      el.classList.remove("active");
+      releaseBtn(b);
+    }
+  };
+  el.addEventListener("touchend", endBtnTouch, { passive: false });
+  el.addEventListener("touchcancel", endBtnTouch, { passive: false });
+  // Mouse fallback
   el.addEventListener("pointerdown", (e) => {
+    if (e.pointerType === "touch") return;
     e.preventDefault(); el.setPointerCapture(e.pointerId);
     el.classList.add("active"); pressBtn(b);
   });
-  const end = () => { el.classList.remove("active"); releaseBtn(b); };
-  el.addEventListener("pointerup", end);
-  el.addEventListener("pointercancel", end);
+  const endBtnMouse = (e) => {
+    if (e.pointerType === "touch") return;
+    el.classList.remove("active"); releaseBtn(b);
+  };
+  el.addEventListener("pointerup", endBtnMouse);
+  el.addEventListener("pointercancel", endBtnMouse);
 });
 canvas.addEventListener("pointerdown", (e) => {
+  if (e.pointerType === "touch") { unlockAudio(); return; }
   if (e.button === 0) { unlockAudio(); if (!document.body.classList.contains("touch-mode")) { pressBtn("a"); setTimeout(() => releaseBtn("a"), 60); } }
 });
 
@@ -1817,14 +1934,26 @@ function payDebt(amount) {
   return amt;
 }
 
+function getEnergyCost(amount) {
+  return amount * getDrainMult();
+}
+function hasEnergy(amount) {
+  return state.energy + 1e-6 >= getEnergyCost(amount);
+}
+function blockExhausted() {
+  sfx("bump");
+  scene = "overworld";
+  say("You're too exhausted. Go home and sleep.");
+}
 function spendEnergy(amount) {
-  const cost = amount * getDrainMult();
+  const cost = getEnergyCost(amount);
   state.energy = Math.max(0, state.energy - cost);
+  if (state.energy < 0.01) state.energy = 0;
   if (state.energy <= 25 && state.energy > 0 && !state.tiredWarned) {
     state.tiredWarned = true;
     if (scene === "overworld") say("You're getting tired...");
   }
-  if (state.energy <= 0) {
+  if (state.energy === 0) {
     triggerPassOut();
     return true;
   }
@@ -2309,15 +2438,17 @@ function drawHelpMenu() {
   ctx.fillStyle = "#b8b8c0"; ctx.fillRect(10, 19, W - 20, 1);
 
   if (helpPage === 0) {
-    drawText("CONTROLS:", 12, 25, "#982838");
-    drawText("ARROWS/WASD: MOVE", 12, 36, "#141418");
-    drawText("Z / SPACE: A (USE)", 12, 46, "#141418");
-    drawText("X / ESC: B (BACK)", 12, 56, "#141418");
-    drawText("ENTER: START / OK", 12, 66, "#141418");
-    drawText("ACCESSIBILITY:", 12, 82, "#982838");
-    drawText("\u25B6 REDUCE FLASH: " + (state.settings.reduceFlash ? "ON" : "OFF"), 12, 93, "#187840");
-    drawText("(PRESS A TO TOGGLE)", 12, 103, "#606070");
-    drawText("B: BACK", 12, 124, "#505060");
+    drawText("CONTROLS:", 12, 23, "#982838");
+    drawText("ARROWS/WASD: MOVE", 12, 33, "#141418");
+    drawText("Z / SPACE: A (USE)", 12, 42, "#141418");
+    drawText("X / ESC: B (BACK)", 12, 51, "#141418");
+    drawText("ENTER: START / OK", 12, 60, "#141418");
+    drawText("ENERGY: GAMES & WORK", 12, 73, "#285098");
+    drawText("ONLY (WALKING IS FREE)", 12, 82, "#505060");
+    drawText("ACCESSIBILITY:", 12, 95, "#982838");
+    drawText("\u25B6 REDUCE FLASH: " + (state.settings.reduceFlash ? "ON" : "OFF"), 12, 105, "#187840");
+    drawText("(PRESS A TO TOGGLE)", 12, 115, "#606070");
+    drawText("B: BACK", 12, 126, "#505060");
   } else if (helpPage === 1) {
     drawText("SCRATCHER ODDS (~70%):", 12, 25, "#982838");
     drawText("$1:  1x 18.5%  2x 12%", 12, 37, "#141418");
@@ -2561,6 +2692,10 @@ function openWorkShift() {
     say({ s: "RICK", t: "All booked for today. Come back tomorrow morning!" });
     return;
   }
+  if (!hasEnergy(35)) {
+    blockExhausted();
+    return;
+  }
   askChoice("SHIFT (-35E)", [
     { label: "2H  $" + getShiftPay(2), cb: () => startShift(2) },
     { label: "4H  $" + getShiftPay(4), cb: () => startShift(4) },
@@ -2569,6 +2704,10 @@ function openWorkShift() {
   ], () => {});
 }
 function startShift(hours) {
+  if (!hasEnergy(35)) {
+    blockExhausted();
+    return;
+  }
   const pay = getShiftPay(hours);
   workInfo = { hours, pay };
   workTimer = 1.4;
@@ -2605,13 +2744,14 @@ function drawWorkShift() {
 // --- GAS STATION SCRATCHERS ---
 let scr = { mode: "menu", cursor: 0, tier: 0, syms: [0,1,2], revealed: 0, payout: 0, timer: 0 };
 function openScratcher() {
+  if (!hasEnergy(1)) { blockExhausted(); return; }
   scr = { mode: "menu", cursor: 0, tier: 0, syms: [0,1,2], revealed: 0, payout: 0, timer: 0 };
   scene = "scratcher";
 }
 function buyScratcher(ti) {
   const t = SCRATCHER_TIERS[ti];
   if (state.cash < t.price) { sfx("bump"); return; }
-  if (state.energy <= 0) { triggerPassOut(); return; }
+  if (!hasEnergy(1)) { blockExhausted(); return; }
   state.cash -= t.price;
   const luckMult = 1 + getLuckShift() + skillLvl("scratch") * 0.03;
   const roll = Math.random();
@@ -2765,6 +2905,10 @@ function nCr(n, r) {
 }
 
 function openCasinoGame(type, floor) {
+  if (!hasEnergy(GAME_META[type].energy)) {
+    blockExhausted();
+    return;
+  }
   const lim = getBetLimits(floor);
   const startBet = clamp(lim.min, lim.min, Math.min(lim.max, Math.max(lim.min, Math.floor(state.cash))));
   cg = {
@@ -2869,6 +3013,7 @@ function deductBet() {
 }
 
 function startCasinoGameRound() {
+  if (!hasEnergy(GAME_META[cg.type].energy)) { cg = null; blockExhausted(); return; }
   if (state.cash < cg.bet) { sfx("bump"); cg.phase = "bet"; return; }
   deductBet();
   const t = cg.type;
@@ -2899,7 +3044,9 @@ function updateCasinoGame(dt) {
   if (cg.phase === "done") {
     if (just.b) { sfx("back"); cg = null; scene = "overworld"; }
     else if (just.a) {
+      if (!hasEnergy(GAME_META[cg.type].energy)) { cg = null; blockExhausted(); return; }
       cg.phase = "bet"; cg.msg = "";
+      if (cg.type === "blackjack" && cg.data && cg.data.baseBet) cg.bet = cg.data.baseBet;
       cg.bet = clamp(cg.bet, cg.lim.min, Math.max(cg.lim.min, Math.min(cg.lim.max, Math.floor(state.cash))));
       sfx("cursor");
     }
@@ -2930,34 +3077,123 @@ function drawCasinoGame() {
 }
 
 // ---------- 8.1 BLACKJACK ----------
+function bjIsPair(hand) {
+  return hand.cards.length === 2 && hand.cards[0].r === hand.cards[1].r;
+}
+function bjHandOpts(d) {
+  const h = d.hands[d.active];
+  const opts = [
+    { id: "hit", label: "HIT", enabled: true },
+    { id: "stand", label: "STD", enabled: true }
+  ];
+  if (h.cards.length === 2 && !h.splitAces && state.cash >= h.bet) {
+    opts.push({ id: "dbl", label: "DBL", enabled: true });
+  }
+  if (bjIsPair(h) && !h.splitAces && d.hands.length < 4) {
+    opts.push({ id: "split", label: "SPL", enabled: state.cash >= h.bet });
+  }
+  return opts;
+}
+function bjAdvanceHand(d) {
+  while (d.active < d.hands.length && d.hands[d.active].done) d.active++;
+  if (d.active >= d.hands.length) {
+    if (d.hands.every(h => h.bust)) {
+      // Every player hand busted: dealer does not need to draw
+      bjSettleAll(d);
+    } else {
+      d.turn = "dealer";
+      d.hideHole = false;
+      d.dealerTimer = 0.45;
+      sfx("card");
+    }
+  } else {
+    d.cursor = 0;
+  }
+}
+function bjSettleAll(d) {
+  const dv = bjVal(d.dealer);
+  const totalBet = d.hands.reduce((s, h) => s + h.bet, 0);
+  const bonusMult = (state.player.map === "casino4") ? (1 + getPenthouseBonus()) : 1;
+  let totalRawPay = 0;
+  for (let i = 0; i < d.hands.length; i++) {
+    const h = d.hands[i];
+    const pv = bjVal(h.cards);
+    if (h.bust) { h.rawPay = 0; h.result = "BUST"; }
+    else if (dv > 21) { h.rawPay = h.bet * 2; h.result = "WIN"; }
+    else if (pv > dv) { h.rawPay = h.bet * 2; h.result = "WIN"; }
+    else if (pv < dv) { h.rawPay = 0; h.result = "LOSE"; }
+    else { h.rawPay = h.bet; h.result = "PUSH"; }
+    h.payShow = h.rawPay > 0 ? Math.round(h.rawPay * bonusMult) : 0;
+    h.net = h.payShow - h.bet;
+    totalRawPay += h.rawPay;
+  }
+  cg.bet = totalBet;
+  if (d.hands.length === 1) {
+    const h = d.hands[0];
+    const pv = bjVal(h.cards);
+    const msg = h.bust ? "BUST! OVER 21"
+      : dv > 21 ? "DEALER BUSTS! WIN"
+      : pv > dv ? "YOU WIN " + pv + " VS " + dv
+      : pv < dv ? "DEALER " + dv + " VS " + pv
+      : "PUSH! " + pv + " TIE";
+    finishGame(totalRawPay, msg);
+  } else {
+    const wins = d.hands.filter(h => h.result === "WIN").length;
+    const msg = "SPLIT DONE (" + wins + "/" + d.hands.length + " WIN)";
+    finishGame(totalRawPay, msg);
+  }
+}
 function bjStart() {
   const deck = makeDeck();
-  const d = cg.data = { deck, player: [deck.pop(), deck.pop()], dealer: [deck.pop(), deck.pop()], hideHole: true, cursor: 0, doubled: false, dealerTimer: 0, turn: "player" };
+  const baseBet = cg.bet;
+  const hand = { cards: [deck.pop(), deck.pop()], bet: baseBet, done: false, bust: false, doubled: false, fromSplit: false, splitAces: false, result: "", net: 0, rawPay: 0, payShow: 0 };
+  const d = cg.data = { deck, baseBet, hands: [hand], active: 0, dealer: [deck.pop(), deck.pop()], hideHole: true, cursor: 0, dealerTimer: 0, turn: "player" };
   sfx("card");
-  if (bjVal(d.player) === 21) {
+  if (bjVal(hand.cards) === 21) {
     d.hideHole = false;
-    if (bjVal(d.dealer) === 21) finishGame(cg.bet, "PUSH! BOTH 21");
-    else finishGame(Math.floor(cg.bet * 2.5), "BLACKJACK! 3:2");
+    if (bjVal(d.dealer) === 21) {
+      hand.rawPay = baseBet; hand.payShow = baseBet; hand.net = 0; hand.result = "PUSH";
+      finishGame(baseBet, "PUSH! BOTH 21");
+    } else {
+      const bjPay = Math.floor(baseBet * 2.5);
+      hand.rawPay = bjPay; hand.payShow = bjPay; hand.net = bjPay - baseBet; hand.result = "BJ!";
+      finishGame(bjPay, "BLACKJACK! 3:2");
+    }
   }
 }
 function bjUpdate(dt) {
   const d = cg.data;
   if (d.turn === "player") {
-    const canDbl = d.player.length === 2 && state.cash >= cg.bet;
-    const opts = canDbl ? 3 : 2;
-    if (just.left) { d.cursor = (d.cursor + opts - 1) % opts; sfx("cursor"); }
-    if (just.right) { d.cursor = (d.cursor + 1) % opts; sfx("cursor"); }
+    const opts = bjHandOpts(d);
+    if (d.cursor >= opts.length) d.cursor = opts.length - 1;
+    if (just.left) { d.cursor = (d.cursor + opts.length - 1) % opts.length; sfx("cursor"); }
+    if (just.right) { d.cursor = (d.cursor + 1) % opts.length; sfx("cursor"); }
     if (just.a) {
-      if (d.cursor === 0) { // HIT
-        d.player.push(d.deck.pop()); sfx("card");
-        if (bjVal(d.player) > 21) { d.hideHole = false; finishGame(0, "BUST! OVER 21"); }
-      } else if (d.cursor === 1) { // STAND
-        d.turn = "dealer"; d.hideHole = false; d.dealerTimer = 0.45; sfx("card");
-      } else if (d.cursor === 2 && canDbl) { // DOUBLE
-        state.cash -= cg.bet; cg.bet *= 2; d.doubled = true;
-        d.player.push(d.deck.pop()); sfx("card");
-        if (bjVal(d.player) > 21) { d.hideHole = false; finishGame(0, "DOUBLE BUST!"); }
-        else { d.turn = "dealer"; d.hideHole = false; d.dealerTimer = 0.45; }
+      const opt = opts[d.cursor];
+      if (!opt.enabled) { sfx("bump"); return; }
+      const h = d.hands[d.active];
+      if (opt.id === "hit") {
+        h.cards.push(d.deck.pop()); sfx("card");
+        if (bjVal(h.cards) > 21) { h.bust = true; h.done = true; bjAdvanceHand(d); }
+        else if (bjVal(h.cards) === 21) { h.done = true; bjAdvanceHand(d); }
+      } else if (opt.id === "stand") {
+        h.done = true; bjAdvanceHand(d);
+      } else if (opt.id === "dbl") {
+        state.cash -= h.bet; h.bet *= 2; h.doubled = true;
+        h.cards.push(d.deck.pop()); sfx("card");
+        if (bjVal(h.cards) > 21) h.bust = true;
+        h.done = true; bjAdvanceHand(d);
+      } else if (opt.id === "split") {
+        state.cash -= h.bet;
+        const c1 = h.cards[0], c2 = h.cards[1];
+        const isAce = c1.r === 0;
+        const h1 = { cards: [c1, d.deck.pop()], bet: h.bet, done: isAce, bust: false, doubled: false, fromSplit: true, splitAces: isAce, result: "", net: 0, rawPay: 0, payShow: 0 };
+        const h2 = { cards: [c2, d.deck.pop()], bet: h.bet, done: isAce, bust: false, doubled: false, fromSplit: true, splitAces: isAce, result: "", net: 0, rawPay: 0, payShow: 0 };
+        d.hands.splice(d.active, 1, h1, h2);
+        cg.bet = d.hands.reduce((s, x) => s + x.bet, 0);
+        d.cursor = 0;
+        sfx("card");
+        if (isAce) bjAdvanceHand(d);
       }
     }
   } else {
@@ -2966,42 +3202,106 @@ function bjUpdate(dt) {
       if (bjVal(d.dealer) < 17) {
         d.dealer.push(d.deck.pop()); sfx("card"); d.dealerTimer = 0.45;
       } else {
-        const pv = bjVal(d.player), dv = bjVal(d.dealer);
-        if (dv > 21) finishGame(cg.bet * 2, "DEALER BUSTS! WIN");
-        else if (pv > dv) finishGame(cg.bet * 2, "YOU WIN " + pv + " VS " + dv);
-        else if (pv < dv) finishGame(0, "DEALER " + dv + " VS " + pv);
-        else finishGame(cg.bet, "PUSH! " + pv + " TIE");
+        bjSettleAll(d);
       }
     }
   }
 }
+function drawBjCompactCard(card, x, y, hl) {
+  const cw = 15, ch = 22;
+  x = Math.round(x); y = Math.round(y);
+  ctx.fillStyle = hl ? "#ffe868" : "#141418";
+  ctx.fillRect(x, y, cw, ch);
+  ctx.fillStyle = "#f8f8f0";
+  ctx.fillRect(x + 1, y + 1, cw - 2, ch - 2);
+  const red = card.s === 1 || card.s === 2;
+  const col = red ? "#c82428" : "#181820";
+  const rk = card.r === 9 ? "T" : RANKS[card.r];
+  drawText(rk, x + 2, y + 3, col);
+  drawText(SUITS[card.s], x + 5, y + 12, col);
+}
 function bjDraw() {
   const d = cg.data;
   if (d.dealer) {
-    drawText("DEALER" + (d.hideHole ? "" : " (" + bjVal(d.dealer) + ")"), 8, 20, "#f0e8c8");
-    d.dealer.forEach((c, i) => drawCard(c, 12 + i * 24, 30, d.hideHole && i === 1));
-    drawText("YOU (" + bjVal(d.player) + ")", 8, 64, "#f0e8c8");
-    d.player.forEach((c, i) => drawCard(c, 12 + i * 24, 74, false));
+    drawText("DEALER" + (d.hideHole ? "" : " (" + bjVal(d.dealer) + ")"), 8, 19, "#f0e8c8");
+    const dStep = d.dealer.length > 5 ? 16 : 23;
+    d.dealer.forEach((c, i) => drawCard(c, 10 + i * dStep, 28, d.hideHole && i === 1));
+
+    const n = d.hands.length;
+    if (n === 1) {
+      const h = d.hands[0];
+      drawText("YOU (" + bjVal(h.cards) + ")", 8, 63, "#f0e8c8");
+      const pStep = h.cards.length > 5 ? 16 : 23;
+      h.cards.forEach((c, i) => drawCard(c, 10 + i * pStep, 72, false));
+    } else {
+      const colW = Math.floor((W - 6) / n);
+      for (let hi = 0; hi < n; hi++) {
+        const h = d.hands[hi];
+        const isAct = cg.phase === "play" && d.turn === "player" && hi === d.active;
+        const hx = 3 + hi * colW;
+        // Highlight box around active split hand
+        if (isAct) {
+          ctx.fillStyle = "rgba(255,232,104,0.22)";
+          ctx.fillRect(hx, 61, colW - 2, 43);
+          ctx.fillStyle = "#ffe868";
+          ctx.fillRect(hx, 61, colW - 2, 1);
+          ctx.fillRect(hx, 103, colW - 2, 1);
+          ctx.fillRect(hx, 61, 1, 43);
+          ctx.fillRect(hx + colW - 3, 61, 1, 43);
+        }
+        const v = bjVal(h.cards);
+        const hCol = isAct ? "#ffe868" : (h.bust ? "#f87070" : "#e8e8d8");
+        drawText("H" + (hi + 1) + ":" + v, hx + 2, 64, hCol);
+        const maxCardW = colW - 18;
+        const step = h.cards.length > 1 ? Math.max(7, Math.min(n === 2 ? 15 : 10, Math.floor(maxCardW / (h.cards.length - 1)))) : 0;
+        h.cards.forEach((c, ci) => drawBjCompactCard(c, hx + 2 + ci * step, 74, isAct));
+        if (cg.phase === "done") {
+          const rCol = h.net > 0 ? "#70f898" : h.net < 0 ? "#ff7070" : "#a8c8f8";
+          const rTxt = h.result.slice(0, 1) + (h.net > 0 ? "+" : "") + (h.net === 0 ? "0" : fmtCompact(h.net).replace("$",""));
+          drawText(rTxt.slice(0, Math.floor((colW - 2) / 5)), hx + 2, 97, rCol);
+        } else if (h.bust) {
+          drawText("BUST", hx + 2, 97, "#ff7070");
+        } else if (h.done) {
+          drawText("HOLD", hx + 2, 97, "#a8e0b8");
+        }
+      }
+    }
   } else {
     drawTextShadow("BLACKJACK 3:2", 80, 40, "#ffe868", "#101018", "center");
     drawCard({r:0,s:0}, 52, 56, false);
     drawCard({r:10,s:1}, 82, 56, false);
     drawText("DEALER STANDS ON 17", 80, 94, "#e8e8d8", "center");
   }
+
   if (cg.phase === "play") {
     drawBox(2, H - 36, W - 4, 34);
     if (d.turn === "player") {
-      const canDbl = d.player.length === 2 && state.cash >= cg.bet;
-      const labels = canDbl ? ["HIT", "STAND", "DBL"] : ["HIT", "STAND"];
-      labels.forEach((l, i) => {
-        const x = 10 + i * 50;
-        if (d.cursor === i) drawText("\u25B6", x, H - 24, "#141418");
-        drawText(l, x + 8, H - 24, "#141418");
+      const opts = bjHandOpts(d);
+      const spacing = opts.length === 4 ? 37 : 48;
+      opts.forEach((o, i) => {
+        const x = 6 + i * spacing;
+        if (d.cursor === i) drawText("\u25B6", x, H - 27, o.enabled ? "#141418" : "#909098");
+        drawText(o.label, x + 7, H - 27, o.enabled ? "#141418" : "#909098");
       });
-      drawText("BET " + fmtCompact(cg.bet), W - 8, H - 12, "#505060", "right");
+      const actH = d.hands[d.active];
+      const tag = d.hands.length > 1 ? ("H" + (d.active + 1) + "/" + d.hands.length + " ") : "";
+      drawText(tag + "BET " + fmtCompact(actH.bet), W - 8, H - 13, "#505060", "right");
+      if (d.hands.length > 1) drawText("TOT " + fmtCompact(cg.bet), 8, H - 13, "#285098");
     } else {
       drawText("DEALER TURN...", 80, H - 22, "#141418", "center");
     }
+  } else if (cg.phase === "done" && d.hands && d.hands.length > 1) {
+    drawBox(2, H - 38, W - 4, 36);
+    const col = cg.lastNet > 0 ? "#187840" : cg.lastNet < 0 ? "#a82028" : "#285098";
+    const row1 = d.hands.slice(0, 2).map((h, i) => "H" + (i+1) + ":" + h.result.slice(0,1) + (h.net>0?"+":"") + fmtCompact(h.net)).join(" ");
+    drawText(row1, 6, H - 32, "#141418");
+    if (d.hands.length > 2) {
+      const row2 = d.hands.slice(2).map((h, i) => "H" + (i+3) + ":" + h.result.slice(0,1) + (h.net>0?"+":"") + fmtCompact(h.net)).join(" ");
+      drawText(row2, 6, H - 23, "#141418");
+    }
+    const delta = cg.lastNet > 0 ? "+" + fmtMoney(cg.lastNet) : cg.lastNet < 0 ? fmtMoney(cg.lastNet) : "$0";
+    drawText("NET:" + delta, 6, H - 13, col);
+    drawText("A:GO B:OUT", W - 6, H - 13, "#505060", "right");
   } else drawBetFooter();
 }
 
@@ -3566,8 +3866,6 @@ function updateOverworld(dt) {
       const key = state.player.x + "," + state.player.y;
       const w = MAPS[state.player.map].warps[key];
       if (w) { warpTo(w.map, w.x, w.y, w.dir); return; }
-      // Walking drains energy slowly
-      spendEnergy(0.12);
     }
     return;
   }
