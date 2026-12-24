@@ -189,6 +189,17 @@ const START_MINUTE = 420; // 7:00 AM
 // ============================================================================
 const PATCH_NOTES = [
   {
+    version: "1.3",
+    title: "TOWN EVENTS + NEW GAMES",
+    notes: [
+      "Events now happen out in town, or catch you at your front door. No more dealing with life right out of bed.",
+      "The Collector waits outside now. He was never invited in anyway.",
+      "Roulette added to the public floor.",
+      "Big Six Wheel added to the Premium floor.",
+      "Baccarat added to the VIP floor. Billy Doyle approves."
+    ]
+  },
+  {
     version: "1.2",
     title: "GAS STATION SHOP",
     notes: [
@@ -225,25 +236,25 @@ const PATCH_NOTES = [
 const FLOORS = {
   1: {
     name: "PUBLIC", price: 0, minBet: 1, maxBet: 500,
-    games: ["slots", "blackjack", "plinko"],
+    games: ["slots", "blackjack", "plinko", "roulette"],
     carpetA: "#1e6e48", carpetB: "#185b3b", wall: "#d4c8a8", wallTop: "#6e4e2e",
     trim: "#c8a038", accent: "#e8d068", npcCoat: "#28784c", bgm: "casino1"
   },
   2: {
     name: "PREMIUM", price: 5000, minBet: 100, maxBet: 10000,
-    games: ["slots", "blackjack", "plinko", "mines", "craps"],
+    games: ["slots", "blackjack", "plinko", "roulette", "mines", "craps", "bigsix"],
     carpetA: "#7a2030", carpetB: "#641826", wall: "#e2d4b0", wallTop: "#4e2228",
     trim: "#e0b848", accent: "#f8dc78", npcCoat: "#982838", bgm: "casino2"
   },
   3: {
     name: "VIP", price: 100000, minBet: 1000, maxBet: 250000,
-    games: ["slots", "blackjack", "plinko", "mines", "craps", "poker", "rocket"],
+    games: ["slots", "blackjack", "plinko", "roulette", "mines", "craps", "bigsix", "poker", "rocket", "baccarat"],
     carpetA: "#223468", carpetB: "#1a2854", wall: "#cfd6e8", wallTop: "#1a223c",
     trim: "#c8d0e0", accent: "#f8d858", npcCoat: "#263a78", bgm: "casino3"
   },
   4: {
     name: "PENTHOUSE", price: 1000000, minBet: 25000, maxBet: 2000000,
-    games: ["slots", "blackjack", "plinko", "mines", "craps", "poker", "rocket"],
+    games: ["slots", "blackjack", "plinko", "roulette", "mines", "craps", "bigsix", "poker", "rocket", "baccarat"],
     carpetA: "#4a1c38", carpetB: "#3a142c", wall: "#f4ecd4", wallTop: "#241828",
     trim: "#f0c850", accent: "#fff4b8", npcCoat: "#f4ece0", bgm: "casino4"
   }
@@ -253,10 +264,13 @@ const GAME_META = {
   slots:     { label: "SLOTS",     energy: 1, minFloor: 1 },
   blackjack: { label: "BLACKJACK", energy: 2, minFloor: 1 },
   plinko:    { label: "PLINKO",    energy: 1, minFloor: 1 },
+  roulette:  { label: "ROULETTE",  energy: 2, minFloor: 1 },
   mines:     { label: "MINES",     energy: 2, minFloor: 2 },
   craps:     { label: "CRAPS",     energy: 2, minFloor: 2 },
+  bigsix:    { label: "BIG SIX",   energy: 1, minFloor: 2 },
   poker:     { label: "POKER",     energy: 2, minFloor: 3 },
-  rocket:    { label: "ROCKET",    energy: 3, minFloor: 3 }
+  rocket:    { label: "ROCKET",    energy: 3, minFloor: 3 },
+  baccarat:  { label: "BACCARAT",  energy: 2, minFloor: 3 }
 };
 
 // Scratcher tiers — ~70% base RTP, 100x jackpot on $100 ticket
@@ -341,6 +355,9 @@ function createDefaultState() {
     energyCapPenaltyDays: 0,
     eventHistory: [],
     eventRecent: {},
+    queuedEvent: null,
+    queuedCollector: null,
+    exitedHomeToday: false,
     activeEffects: {
       luckToday: 0,
       compGamesLeft: 0,
@@ -390,10 +407,13 @@ let flashTimer = 0, flashColor = "#ffffff", shakeTimer = 0, shakeMag = 0;
 let globalTime = 0;
 let lastSaveAt = 0;
 let pendingPhone = null; // queued Vance phone call text
-let pendingCollector = null; // queued collector visit day (10, 20, 27, 30)
+let pendingCollector = null; // legacy in-memory queue (cleared on load)
 let pendingMorningQueue = null; // queued morning loan/event callbacks
 let activeCollectorDay = null; // currently playing collector visit cutscene (for B-skip)
 let activeCollectorFinish = null;
+let eventActor = null; // animated doorstep/town/casino approaching NPC with optional "!" bubble
+let activeApproach = null; // { alertTimer, walking, speed, onArrive }
+let pendingCasinoEventFlag = false;
 const SEEN_KEY = "grave_odds_seen_v1";
 function getSeenCutscenes() {
   try { return JSON.parse(localStorage.getItem(SEEN_KEY) || "{}"); } catch (e) { return {}; }
@@ -553,6 +573,9 @@ function loadGame() {
     state.collectorVisits = Object.assign(def.collectorVisits, d.collectorVisits || {});
     state.eventHistory = Array.isArray(d.eventHistory) ? d.eventHistory : [];
     state.eventRecent = Object.assign({}, d.eventRecent || {});
+    state.queuedEvent = (d.queuedEvent && typeof d.queuedEvent === "object") ? d.queuedEvent : null;
+    state.queuedCollector = (d.queuedCollector && typeof d.queuedCollector === "object") ? d.queuedCollector : null;
+    state.exitedHomeToday = !!d.exitedHomeToday;
     state.activeEffects = Object.assign(def.activeEffects, d.activeEffects || {});
     state.inventory = Object.assign(def.inventory, d.inventory || {});
     state.equipment = Object.assign(def.equipment, d.equipment || {});
@@ -572,6 +595,9 @@ function loadGame() {
     pendingCollector = null;
     activeCollectorDay = null;
     activeCollectorFinish = null;
+    eventActor = null;
+    activeApproach = null;
+    pendingCasinoEventFlag = false;
     displayCash = state.cash;
     displayEnergy = state.energy;
     return true;
@@ -772,8 +798,15 @@ document.querySelectorAll("[data-btn]").forEach((el) => {
   el.addEventListener("pointercancel", endBtnMouse);
 });
 canvas.addEventListener("pointerdown", (e) => {
-  if (e.pointerType === "touch") { unlockAudio(); return; }
-  if (e.button === 0) { unlockAudio(); if (!document.body.classList.contains("touch-mode")) { pressBtn("a"); setTimeout(() => releaseBtn("a"), 60); } }
+  unlockAudio();
+  if (scene === "casinoGame" && cg && cg.type === "roulette" && cg.phase === "bet" && typeof rouletteHandlePointer === "function") {
+    const r = canvas.getBoundingClientRect();
+    const gx = ((e.clientX - r.left) / r.width) * W;
+    const gy = ((e.clientY - r.top) / r.height) * H;
+    if (rouletteHandlePointer(gx, gy)) return;
+  }
+  if (e.pointerType === "touch") return;
+  if (e.button === 0 && !document.body.classList.contains("touch-mode")) { pressBtn("a"); setTimeout(() => releaseBtn("a"), 60); }
 });
 
 // ============================================================================
@@ -1713,6 +1746,34 @@ function drawTile(code, sx, sy, mapId) {
       ctx.fillStyle = pulse ? "#f85030" : "#f8d840";
       ctx.fillRect(sx + 4, sy + 9, 2, 1); ctx.fillRect(sx + 6, sy + 7, 2, 2); ctx.fillRect(sx + 9, sy + 4, 2, 3);
       break;
+    case "8": // ROULETTE table (green felt + red/black wheel)
+      drawTile("X", sx, sy, mapId);
+      ctx.fillStyle = "#583018"; ctx.fillRect(sx + 1, sy + 2, 14, 12);
+      ctx.fillStyle = "#14703c"; ctx.fillRect(sx + 2, sy + 3, 12, 10);
+      ctx.fillStyle = "#c8a038"; ctx.fillRect(sx + 3, sy + 4, 6, 6);
+      ctx.fillStyle = "#c82028"; ctx.fillRect(sx + 4, sy + 5, 2, 2); ctx.fillRect(sx + 6, sy + 7, 2, 2);
+      ctx.fillStyle = "#181820"; ctx.fillRect(sx + 6, sy + 5, 2, 2); ctx.fillRect(sx + 4, sy + 7, 2, 2);
+      ctx.fillStyle = pulse ? "#ffffff" : "#f8d850"; ctx.fillRect(sx + 10, sy + 5, 3, 2); ctx.fillRect(sx + 10, sy + 8, 3, 2);
+      break;
+    case "9": // BIG SIX vertical prize wheel
+      drawTile("X", sx, sy, mapId);
+      ctx.fillStyle = "#3a2418"; ctx.fillRect(sx + 6, sy + 11, 4, 4);
+      ctx.fillStyle = "#181820"; ctx.fillRect(sx + 2, sy + 1, 12, 11);
+      ctx.fillStyle = "#e84040"; ctx.fillRect(sx + 4, sy + 2, 4, 4);
+      ctx.fillStyle = "#f8d040"; ctx.fillRect(sx + 8, sy + 2, 4, 4);
+      ctx.fillStyle = "#3888e8"; ctx.fillRect(sx + 4, sy + 6, 4, 4);
+      ctx.fillStyle = "#48c868"; ctx.fillRect(sx + 8, sy + 6, 4, 4);
+      ctx.fillStyle = pulse ? "#ffffff" : "#f8f080"; ctx.fillRect(sx + 7, sy + 0, 2, 2);
+      break;
+    case "a": // BACCARAT VIP table
+      drawTile("X", sx, sy, mapId);
+      ctx.fillStyle = "#281828"; ctx.fillRect(sx + 1, sy + 2, 14, 12);
+      ctx.fillStyle = "#204078"; ctx.fillRect(sx + 2, sy + 3, 12, 10);
+      ctx.fillStyle = "#f0c848"; ctx.fillRect(sx + 2, sy + 3, 12, 1); ctx.fillRect(sx + 2, sy + 12, 12, 1);
+      ctx.fillStyle = "#f8f8f0"; ctx.fillRect(sx + 4, sy + 6, 3, 4); ctx.fillRect(sx + 9, sy + 6, 3, 4);
+      ctx.fillStyle = "#c82028"; ctx.fillRect(sx + 5, sy + 7, 1, 2);
+      ctx.fillStyle = "#2848a8"; ctx.fillRect(sx + 10, sy + 7, 1, 2);
+      break;
     default:
       ctx.fillStyle = "#181820"; ctx.fillRect(sx, sy, 16, 16);
   }
@@ -1721,7 +1782,7 @@ function drawTile(code, sx, sy, mapId) {
 // ============================================================================
 // 6. WORLD MAPS, NPCs, DIALOGUE, CUTSCENE & TIME/ENERGY/FAMILY SYSTEMS
 // ============================================================================
-const SOLID_TILES = new Set(["T","w","n","L","s","r","h","g","q","P","k","c","W","O","B","b","U","t","S","V","y","K","x","m","M","J","Q","$","z","1","2","3","4","5","6","7"]);
+const SOLID_TILES = new Set(["T","w","n","L","s","r","h","g","q","P","k","c","W","O","B","b","U","t","S","V","y","K","x","m","M","J","Q","$","z","1","2","3","4","5","6","7","8","9","a"]);
 
 const MAPS = {
   town: {
@@ -1794,7 +1855,7 @@ const MAPS = {
     grid: [
       "QQQQQEQQQQQQ",
       "QX$XXXXXyX1Q",
-      "QX$XXXXXXX1Q",
+      "QX$XXX8XXX1Q",
       "QXXXXXXXXXXQ",
       "QXX2XXXX3XXQ",
       "QXXXXXXXXXXQ",
@@ -1813,7 +1874,7 @@ const MAPS = {
     grid: [
       "QQQQQEQQQQQQ",
       "QX$XXXXXy14Q",
-      "QX$XXXXXXXXQ",
+      "QX$XXX8X9XXQ",
       "QXX2XXXX5XXQ",
       "QXXXXXXXXXXQ",
       "QXX3XXXX5XXQ",
@@ -1829,11 +1890,11 @@ const MAPS = {
     grid: [
       "QQQQQEQQQQQQ",
       "QX$XXXXXy67Q",
-      "QX$XXXXXXXXQ",
+      "QX$XXX8X9XXQ",
       "QXX2XXXX4XXQ",
       "QXX1XXXX5XXQ",
       "QXX3XXXX6XXQ",
-      "QXzXXXXXzXXQ",
+      "QXzXXXaXzXXQ",
       "QXyXXXXX7yXQ",
       "QXXXXXXXXXXQ",
       "QQQQQQQQQQQQ"
@@ -1845,11 +1906,11 @@ const MAPS = {
     grid: [
       "QQQOOEOOOQQQ",
       "QX$XXXXXy67Q",
-      "QX$XXXXXXXXQ",
+      "QX$XXX8X9XXQ",
       "QXX2XXXX4XXQ",
       "QXX1XXXX5XXQ",
       "QXX3XXXX7XXQ",
-      "QXzXXXXXzXXQ",
+      "QXzXXXaXzXXQ",
       "QXyXXXXXXyXQ",
       "QXXXXXXXXXXQ",
       "QQQQQQQQQQQQ"
@@ -2062,12 +2123,28 @@ function startTransition(midCb, speed) {
   fadeDir = 1; fadeAlpha = 0; fadeSpeed = speed || 4.0; fadeMid = midCb;
 }
 function warpTo(mapId, x, y, dir) {
+  const fromMap = state.player.map;
   sfx("door");
   startTransition(() => {
     state.player.map = mapId;
     state.player.x = x; state.player.y = y;
     if (dir) state.player.dir = dir;
     moveAnim.active = false;
+    // Trigger doorstep collector / event on first house exit of the day
+    if (fromMap === "home" && mapId === "town") {
+      if (!state.exitedHomeToday) {
+        state.exitedHomeToday = true;
+        if (state.queuedCollector && state.queuedCollector.trigger === "doorstep" && !state.collectorVisits[state.queuedCollector.day]) {
+          startDoorstepCutscene("collector", state.queuedCollector.day);
+        } else if (state.queuedEvent && state.queuedEvent.trigger === "doorstep") {
+          startDoorstepCutscene("event", state.queuedEvent.id);
+        }
+      }
+    } else if (fromMap === "town" && mapId.startsWith("casino")) {
+      if (state.queuedEvent && state.queuedEvent.trigger === "casino") {
+        pendingCasinoEventFlag = true;
+      }
+    }
     saveGame();
   }, 4.5);
 }
@@ -2313,6 +2390,14 @@ function advanceToNextDay(passedOut) {
   state.activeEffects.freeBetUsed = false;
   if (state.energyCapPenaltyDays > 0) state.energyCapPenaltyDays -= 1;
 
+  // Quietly expire any untriggered queued event from yesterday (no penalty)
+  state.queuedEvent = null;
+  state.queuedCollector = null;
+  state.exitedHomeToday = false;
+  eventActor = null;
+  activeApproach = null;
+  pendingCasinoEventFlag = false;
+
   // Daily family happiness update
   if (!state.familyLeft) {
     let decay = 3;
@@ -2327,6 +2412,15 @@ function advanceToNextDay(passedOut) {
   state.stats.daysSurvived = state.day;
   generateDailyRequest();
 
+  // Queue Days 10/20 Collector at the doorstep, or roll today's random event (only body events show on waking!)
+  const isCollectorMorning = (state.day === 10 && !state.collectorVisits[10]) || (state.day === 20 && !state.collectorVisits[20]);
+  let bodyEv = null;
+  if (isCollectorMorning) {
+    state.queuedCollector = { day: state.day, trigger: "doorstep" };
+  } else if (state.day > 1 && Math.random() < 0.60) {
+    bodyEv = rollMorningEvent();
+  }
+
   startTransition(() => {
     state.player.map = "home";
     state.player.x = 2; state.player.y = 2; state.player.dir = "right";
@@ -2337,17 +2431,11 @@ function advanceToNextDay(passedOut) {
     const afterWake = () => {
       checkFamilyLeft(() => {
         resolveDueLoans(() => {
-          const isCollectorMorning = (state.day === 10 && !state.collectorVisits[10]) || (state.day === 20 && !state.collectorVisits[20]);
-          const afterStory = () => {
+          const afterBody = () => {
             if (state.familyRequest && !state.familyRequest.handled) promptFamilyRequest();
           };
-          if (isCollectorMorning) {
-            triggerCollectorVisit(state.day, afterStory);
-          } else if (state.day > 1 && Math.random() < 0.60) {
-            triggerMorningEvent(afterStory);
-          } else {
-            afterStory();
-          }
+          if (bodyEv) bodyEv.run(afterBody);
+          else afterBody();
         });
       });
     };
@@ -2443,8 +2531,8 @@ function interact() {
     else say("GRAVE ODDS CASINO — Open 24 Hours!");
   } else if (tile === "t" && mapId === "home" && state.familyLeft) {
     say("An empty table. Elena's note still sits there...");
-  } else if (["1","2","3","4","5","6","7"].includes(tile)) {
-    const games = { "1":"slots","2":"blackjack","3":"plinko","4":"mines","5":"craps","6":"poker","7":"rocket" };
+  } else if (["1","2","3","4","5","6","7","8","9","a"].includes(tile)) {
+    const games = { "1":"slots","2":"blackjack","3":"plinko","4":"mines","5":"craps","6":"poker","7":"rocket","8":"roulette","9":"bigsix","a":"baccarat" };
     const fl = Number(mapId.slice(6)) || 1;
     sfx("select");
     openCasinoGame(games[tile], fl);
@@ -2498,6 +2586,20 @@ function drawMapScene(mapId, camOverrideX, camOverrideY, hidePlayer) {
   }
   if (cutsceneVance && (cutsceneVance.map ? cutsceneVance.map === mapId : mapId === "home")) {
     actors.push({ y: cutsceneVance.y * TILE, draw: () => drawCharacter(cutsceneVance.x * TILE - camX, cutsceneVance.y * TILE - camY, "vance", cutsceneVance.dir, 0, 1) });
+  }
+  if (eventActor && eventActor.map === mapId) {
+    const ex = eventActor.drawX !== undefined ? eventActor.drawX : eventActor.x * TILE;
+    const ey = eventActor.drawY !== undefined ? eventActor.drawY : eventActor.y * TILE;
+    actors.push({ y: ey, draw: () => {
+      drawCharacter(ex - camX, ey - camY, eventActor.kind, eventActor.dir, eventActor.stepFrame || 0, eventActor.floor || 1);
+      if (eventActor.alertTimer > 0) {
+        const bx = Math.round(ex - camX + 3);
+        const by = Math.round(ey - camY - 12);
+        ctx.fillStyle = "#181820"; ctx.fillRect(bx, by, 10, 11);
+        ctx.fillStyle = "#f8f8f0"; ctx.fillRect(bx + 1, by + 1, 8, 9);
+        drawText("!", bx + 3, by + 3, "#c82028");
+      }
+    }});
   }
   if (!hidePlayer) {
     actors.push({ y: py, draw: () => drawCharacter(px - camX, py - camY, "player", state.player.dir, pFrame, 1) });
@@ -3803,6 +3905,9 @@ function startCasinoGameRound() {
   else if (t === "craps") crapsStart();
   else if (t === "poker") pokerStart();
   else if (t === "rocket") rocketStart();
+  else if (t === "roulette") rouletteStart();
+  else if (t === "bigsix") bigsixStart();
+  else if (t === "baccarat") baccStart();
 }
 
 function updateCasinoGame(dt) {
@@ -3816,10 +3921,13 @@ function updateCasinoGame(dt) {
     return;
   }
   if (cg.phase === "bet") {
-    // Allow game-specific pre-bet toggles (risk, mines count, craps bet type)
+    if (cg.type === "roulette") { rouletteUpdateBet(dt); return; }
+    // Allow game-specific pre-bet toggles (risk, mines count, craps bet type, bigsix pick, baccarat side)
     if (cg.type === "plinko" && just.start) { cg.data.risk = ((cg.data.risk || 0) + 1) % 3; sfx("cursor"); }
     if (cg.type === "mines" && just.start) { const opts=[3,5,10,20]; const i=(opts.indexOf(cg.data.mCount||5)+1)%opts.length; cg.data.mCount=opts[i]; sfx("cursor"); }
     if (cg.type === "craps" && just.start) { cg.data.mode = ((cg.data.mode || 0) + 1) % 4; sfx("cursor"); }
+    if (cg.type === "bigsix" && just.start) { cg.data.pick = ((cg.data.pick || 0) + 1) % 6; sfx("cursor"); }
+    if (cg.type === "baccarat" && just.start) { cg.data.side = ((cg.data.side || 0) + 1) % 3; sfx("cursor"); }
     updateBetPhase(dt);
     return;
   }
@@ -3839,6 +3947,11 @@ function updateCasinoGame(dt) {
       }
       cg.phase = "bet"; cg.msg = ""; cg.bonusMsg = ""; cg.isFreeBet = false;
       if (cg.type === "blackjack" && cg.data && cg.data.baseBet) cg.bet = cg.data.baseBet;
+      if (cg.type === "roulette" && cg.data) {
+        cg.data.bets = [];
+        cg.data.winNum = null;
+        cg.data.winHits = [];
+      }
       cg.bet = clamp(cg.bet, cg.lim.min, Math.max(cg.lim.min, Math.min(cg.lim.max, Math.floor(state.cash))));
       sfx("cursor");
     }
@@ -3853,6 +3966,9 @@ function updateCasinoGame(dt) {
   else if (t === "craps") crapsUpdate(dt);
   else if (t === "poker") pokerUpdate(dt);
   else if (t === "rocket") rocketUpdate(dt);
+  else if (t === "roulette") rouletteUpdate(dt);
+  else if (t === "bigsix") bigsixUpdate(dt);
+  else if (t === "baccarat") baccUpdate(dt);
 }
 
 function drawCasinoGame() {
@@ -3866,6 +3982,9 @@ function drawCasinoGame() {
   else if (t === "craps") crapsDraw();
   else if (t === "poker") pokerDraw();
   else if (t === "rocket") rocketDraw();
+  else if (t === "roulette") rouletteDraw();
+  else if (t === "bigsix") bigsixDraw();
+  else if (t === "baccarat") baccDraw();
   if (cg.fxQueue && cg.fxQueue.length > 0 && cg.phase === "done") {
     drawBox(10, 50, W - 20, 44);
     const lines = wrapText(cg.fxQueue[0], 23);
@@ -4638,8 +4757,757 @@ function rocketDraw() {
   } else drawBetFooter();
 }
 
+// ---------- 8.8 ROULETTE (EUROPEAN SINGLE-ZERO 0-36, FLOOR 1+) ----------
+const ROULETTE_WHEEL = [0,32,15,19,4,21,2,25,17,34,6,27,13,36,11,30,8,23,10,5,24,16,33,1,20,14,31,9,22,18,29,7,28,12,35,3,26];
+const ROULETTE_REDS = new Set([1,3,5,7,9,12,14,16,18,19,21,23,25,27,30,32,34,36]);
+
+function rouletteColor(n) {
+  if (n === 0) return "green";
+  return ROULETTE_REDS.has(n) ? "red" : "black";
+}
+
+function rouletteBetWins(bet, winNum) {
+  if (bet.type === "num") return winNum === bet.val;
+  if (winNum === 0) return false; // zero beats all outside bets
+  if (bet.type === "red") return ROULETTE_REDS.has(winNum);
+  if (bet.type === "black") return !ROULETTE_REDS.has(winNum);
+  if (bet.type === "even") return winNum % 2 === 0;
+  if (bet.type === "odd") return winNum % 2 === 1;
+  if (bet.type === "low") return winNum >= 1 && winNum <= 18;
+  if (bet.type === "high") return winNum >= 19 && winNum <= 36;
+  if (bet.type === "dozen") return Math.ceil(winNum / 12) === bet.val;
+  if (bet.type === "col") {
+    const c = ((winNum - 1) % 3) + 1;
+    return c === bet.val;
+  }
+  return false;
+}
+
+function rouletteBetMult(bet) {
+  if (bet.type === "num") return 36;   // 35:1 + stake
+  if (bet.type === "dozen" || bet.type === "col") return 3; // 2:1 + stake
+  return 2; // 1:1 + stake
+}
+
+function rouletteCalcPayout(bets, winNum) {
+  let total = 0;
+  const hits = [];
+  for (const b of bets) {
+    if (rouletteBetWins(b, winNum)) {
+      total += b.amt * rouletteBetMult(b);
+      hits.push(b.key);
+    }
+  }
+  return { total, hits };
+}
+
+function rouletteBetLabel(b) {
+  if (b.type === "num") return "#" + b.val;
+  if (b.type === "red") return "RED";
+  if (b.type === "black") return "BLK";
+  if (b.type === "even") return "EVEN";
+  if (b.type === "odd") return "ODD";
+  if (b.type === "low") return "1-18";
+  if (b.type === "high") return "19-36";
+  if (b.type === "dozen") return b.val === 1 ? "1ST12" : b.val === 2 ? "2ND12" : "3RD12";
+  if (b.type === "col") return "COL" + b.val;
+  return b.key;
+}
+
+function rouletteChipList(lim) {
+  const raw = [1, 5, 10, 25, 100, 500, 1000, 5000, 25000, 100000, 500000];
+  const out = raw.filter(v => v >= lim.min && v <= lim.max);
+  if (!out.includes(lim.min)) out.unshift(lim.min);
+  if (!out.includes(lim.max)) out.push(lim.max);
+  return out;
+}
+
+// Logical grid cells (x, y, w, h, key, label, type, val, row, col)
+function rouletteGetCells() {
+  const cells = [];
+  // Row 0..2: 0 on left, 1..36 in middle, C3/C2/C1 on right
+  cells.push({ x: 1, y: 29, w: 12, h: 39, key: "n0", label: "0", type: "num", val: 0, row: 1, col: 0, bg: "#188848" });
+  for (let c = 0; c < 12; c++) {
+    for (let r = 0; r < 3; r++) {
+      // top row = 3,6..36; mid = 2,5..35; bot = 1,4..34
+      const n = c * 3 + (3 - r);
+      const isRed = ROULETTE_REDS.has(n);
+      cells.push({
+        x: 14 + c * 11, y: 29 + r * 13, w: 11, h: 13,
+        key: "n" + n, label: String(n), type: "num", val: n,
+        row: r, col: c + 1, bg: isRed ? "#b82428" : "#1c1c26"
+      });
+    }
+    // Columns at col 13
+  }
+  for (let r = 0; r < 3; r++) {
+    const colNum = 3 - r;
+    cells.push({
+      x: 147, y: 29 + r * 13, w: 12, h: 13,
+      key: "c" + colNum, label: "C" + colNum, type: "col", val: colNum,
+      row: r, col: 13, bg: "#185838"
+    });
+  }
+  // Row 3: Dozens
+  cells.push({ x: 14,  y: 69, w: 44, h: 12, key: "d1", label: "1-12",  type: "dozen", val: 1, row: 3, col: 2,  bg: "#185838" });
+  cells.push({ x: 58,  y: 69, w: 44, h: 12, key: "d2", label: "13-24", type: "dozen", val: 2, row: 3, col: 6,  bg: "#185838" });
+  cells.push({ x: 102, y: 69, w: 44, h: 12, key: "d3", label: "25-36", type: "dozen", val: 3, row: 3, col: 10, bg: "#185838" });
+  // Row 4: Outside even-money bets
+  const outDefs = [
+    { key: "low",   label: "LO", type: "low",   bg: "#185838" },
+    { key: "even",  label: "EV", type: "even",  bg: "#185838" },
+    { key: "red",   label: "RD", type: "red",   bg: "#b82428" },
+    { key: "black", label: "BK", type: "black", bg: "#1c1c26" },
+    { key: "odd",   label: "OD", type: "odd",   bg: "#185838" },
+    { key: "high",  label: "HI", type: "high",  bg: "#185838" }
+  ];
+  for (let i = 0; i < 6; i++) {
+    cells.push({ x: 14 + i * 22, y: 82, w: 22, h: 13, key: outDefs[i].key, label: outDefs[i].label, type: outDefs[i].type, val: 0, row: 4, col: 1 + i * 2, bg: outDefs[i].bg });
+  }
+  // Row 5: Action buttons
+  cells.push({ x: 14,  y: 96, w: 36, h: 13, key: "ACT_CLR",   label: "CLR",   type: "act", val: 0, row: 5, col: 1,  bg: "#682828" });
+  cells.push({ x: 52,  y: 96, w: 28, h: 13, key: "ACT_CMIN",  label: "C-",    type: "act", val: 0, row: 5, col: 4,  bg: "#284068" });
+  cells.push({ x: 82,  y: 96, w: 28, h: 13, key: "ACT_CPLUS", label: "C+",    type: "act", val: 0, row: 5, col: 7,  bg: "#284068" });
+  cells.push({ x: 112, y: 96, w: 34, h: 13, key: "ACT_SPIN",  label: "SPIN",  type: "act", val: 0, row: 5, col: 11, bg: "#c88818" });
+  return cells;
+}
+
+const ROULETTE_CELLS = rouletteGetCells();
+
+function rouletteEnsureData() {
+  const d = cg.data;
+  if (!Array.isArray(d.bets)) d.bets = [];
+  if (typeof d.cursorIdx !== "number") d.cursorIdx = ROULETTE_CELLS.findIndex(c => c.key === "red");
+  if (typeof d.chipIdx !== "number") d.chipIdx = 0;
+  const chips = rouletteChipList(cg.lim);
+  if (d.chipIdx >= chips.length) d.chipIdx = chips.length - 1;
+  if (d.chipIdx < 0) d.chipIdx = 0;
+  if (!d.msg) d.msg = "";
+}
+
+function rouletteTotalBet(bets) {
+  return bets.reduce((s, b) => s + b.amt, 0);
+}
+
+function roulettePlaceOnCell(cell) {
+  rouletteEnsureData();
+  const d = cg.data;
+  const freeOn = !!(state.activeEffects && state.activeEffects.onTheHouseActive);
+  if (cell.type === "act") {
+    if (cell.key === "ACT_CLR") {
+      d.bets = [];
+      cg.bet = 0;
+      d.msg = "CLEARED";
+      sfx("back");
+      return;
+    }
+    const chips = rouletteChipList(cg.lim);
+    if (cell.key === "ACT_CMIN") {
+      d.chipIdx = (d.chipIdx - 1 + chips.length) % chips.length;
+      sfx("cursor");
+      return;
+    }
+    if (cell.key === "ACT_CPLUS") {
+      d.chipIdx = (d.chipIdx + 1) % chips.length;
+      sfx("cursor");
+      return;
+    }
+    if (cell.key === "ACT_SPIN") {
+      const tot = rouletteTotalBet(d.bets);
+      if (tot <= 0) { sfx("bump"); d.msg = "PLACE A BET!"; return; }
+      if (!freeOn && tot < cg.lim.min) { sfx("bump"); d.msg = "MIN " + fmtCompact(cg.lim.min); return; }
+      if (tot > cg.lim.max) { sfx("bump"); d.msg = "MAX " + fmtCompact(cg.lim.max); return; }
+      if (!freeOn && tot > state.cash) { sfx("bump"); d.msg = "LOW CASH"; return; }
+      cg.bet = tot;
+      cg.phase = "confirm";
+      d.msg = "";
+      sfx("select");
+      return;
+    }
+    return;
+  }
+
+  // Placing a chip on a betting cell
+  if (freeOn) {
+    d.bets = [{ key: cell.key, type: cell.type, val: cell.val, amt: cg.lim.max }];
+    cg.bet = cg.lim.max;
+    d.msg = "FREE " + rouletteBetLabel(d.bets[0]);
+    sfx("cursor");
+    return;
+  }
+  const chips = rouletteChipList(cg.lim);
+  const chip = chips[d.chipIdx];
+  const tot = rouletteTotalBet(d.bets);
+  if (tot + chip > cg.lim.max) { sfx("bump"); d.msg = "OVER MAX " + fmtCompact(cg.lim.max); return; }
+  if (tot + chip > state.cash) { sfx("bump"); d.msg = "NOT ENOUGH CASH"; return; }
+  const existing = d.bets.find(b => b.key === cell.key);
+  if (existing) existing.amt += chip;
+  else d.bets.push({ key: cell.key, type: cell.type, val: cell.val, amt: chip });
+  cg.bet = rouletteTotalBet(d.bets);
+  d.msg = rouletteBetLabel({ key: cell.key, type: cell.type, val: cell.val }) + " +" + fmtCompact(chip);
+  sfx("cursor");
+}
+
+function rouletteHandlePointer(gx, gy) {
+  if (!cg || cg.type !== "roulette" || cg.phase !== "bet") return false;
+  rouletteEnsureData();
+  for (let i = 0; i < ROULETTE_CELLS.length; i++) {
+    const c = ROULETTE_CELLS[i];
+    if (gx >= c.x && gx < c.x + c.w && gy >= c.y && gy < c.y + c.h) {
+      cg.data.cursorIdx = i;
+      roulettePlaceOnCell(c);
+      return true;
+    }
+  }
+  return false;
+}
+
+function rouletteMoveCursor(dx, dy) {
+  const cur = ROULETTE_CELLS[cg.data.cursorIdx];
+  const cx = cur.x + cur.w / 2;
+  const cy = cur.y + cur.h / 2;
+  let bestIdx = -1, bestScore = 1e9;
+  for (let i = 0; i < ROULETTE_CELLS.length; i++) {
+    if (i === cg.data.cursorIdx) continue;
+    const c = ROULETTE_CELLS[i];
+    const tx = c.x + c.w / 2, ty = c.y + c.h / 2;
+    const vx = tx - cx, vy = ty - cy;
+    if (dx > 0 && vx <= 2) continue;
+    if (dx < 0 && vx >= -2) continue;
+    if (dy > 0 && vy <= 2) continue;
+    if (dy < 0 && vy >= -2) continue;
+    const primary = dx !== 0 ? Math.abs(vx) : Math.abs(vy);
+    const cross = dx !== 0 ? Math.abs(vy) : Math.abs(vx);
+    const score = primary + cross * 2.4;
+    if (score < bestScore) { bestScore = score; bestIdx = i; }
+  }
+  if (bestIdx >= 0) { cg.data.cursorIdx = bestIdx; sfx("cursor"); }
+}
+
+function rouletteUpdateBet(dt) {
+  rouletteEnsureData();
+  const d = cg.data;
+  const chips = rouletteChipList(cg.lim);
+  if (just.left) rouletteMoveCursor(-1, 0);
+  if (just.right) rouletteMoveCursor(1, 0);
+  if (just.up) rouletteMoveCursor(0, -1);
+  if (just.down) rouletteMoveCursor(0, 1);
+  if (just.start) {
+    d.chipIdx = (d.chipIdx + 1) % chips.length;
+    sfx("cursor");
+  }
+  if (just.b) {
+    if (d.bets.length > 0) {
+      d.bets.pop();
+      cg.bet = rouletteTotalBet(d.bets);
+      d.msg = "REMOVED LAST";
+      sfx("back");
+    } else {
+      sfx("back"); cg = null; scene = "overworld";
+    }
+    return;
+  }
+  if (just.a) {
+    roulettePlaceOnCell(ROULETTE_CELLS[d.cursorIdx]);
+  }
+}
+
+function rouletteStart() {
+  rouletteEnsureData();
+  const d = cg.data;
+  // Slightly bias with player luck on non-zero winning pocket? Keep authentic 1/37 uniform spin!
+  const targetIdx = Math.floor(Math.random() * ROULETTE_WHEEL.length);
+  const winNum = ROULETTE_WHEEL[targetIdx];
+  d.targetIdx = targetIdx;
+  d.winNum = winNum;
+  d.wheelAngle = Math.random() * Math.PI * 2;
+  d.wheelSpeed = 9.0;
+  const step = (Math.PI * 2) / ROULETTE_WHEEL.length;
+  // Ball spins opposite and settles at exact target pocket angle relative to wheel
+  d.ballAngle = 0;
+  d.ballSpeed = -13.5;
+  d.spinTime = 0;
+  d.spinDur = 3.2;
+  d.lastTickPocket = -1;
+  d.settled = false;
+  d.winHits = [];
+  d.resultFlash = 0;
+  d.targetRelAngle = targetIdx * step;
+  sfx("card");
+}
+
+function rouletteUpdate(dt) {
+  const d = cg.data;
+  d.spinTime += dt;
+  if (!d.settled) {
+    const p = clamp(d.spinTime / d.spinDur, 0, 1);
+    const ease = 1 - Math.pow(1 - p, 3);
+    d.wheelAngle += (1 - ease * 0.88) * 6.5 * dt;
+    // Smoothly rattle ball toward exact pocket angle on the wheel
+    const desiredBall = d.wheelAngle + d.targetRelAngle;
+    const remSpins = (1 - ease) * Math.PI * 8;
+    d.ballAngle = desiredBall - remSpins;
+    const pocketIdx = Math.floor((((d.ballAngle - d.wheelAngle) % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2) / ((Math.PI * 2) / 37));
+    if (pocketIdx !== d.lastTickPocket && p < 0.96) {
+      d.lastTickPocket = pocketIdx;
+      sfx("peg", pocketIdx % 6);
+    }
+    if (p >= 1) {
+      d.settled = true;
+      d.resultFlash = 0.7;
+      const res = rouletteCalcPayout(d.bets, d.winNum);
+      d.winHits = res.hits;
+      const colTxt = rouletteColor(d.winNum).toUpperCase();
+      const msg = d.winNum + " " + colTxt + (res.total > cg.bet ? "! WIN" : res.total > 0 ? "! HIT" : "! LOSE");
+      d.totalPay = res.total;
+      finishGame(res.total, msg);
+    }
+  }
+}
+
+function rouletteDraw() {
+  rouletteEnsureData();
+  const d = cg.data;
+  const freeOn = !!(state.activeEffects && state.activeEffects.onTheHouseActive);
+  const chips = rouletteChipList(cg.lim);
+  const chip = chips[d.chipIdx];
+  const tot = rouletteTotalBet(d.bets);
+
+  if (cg.phase === "bet" || cg.phase === "confirm") {
+    // Top mini status bar
+    drawText(freeOn ? "FREE MAX" : "C:" + fmtCompact(chip), 3, 19, freeOn ? "#ffe868" : "#d8e0f0");
+    drawText("TOT:" + fmtCompact(tot), 80, 19, tot > 0 ? "#80f0a0" : "#b0b8c8", "center");
+    drawText("MAX:" + fmtCompact(cg.lim.max), W - 3, 19, "#f8d858", "right");
+
+    // Draw every betting cell
+    for (let i = 0; i < ROULETTE_CELLS.length; i++) {
+      const c = ROULETTE_CELLS[i];
+      const isCur = i === d.cursorIdx && cg.phase === "bet";
+      ctx.fillStyle = c.bg;
+      ctx.fillRect(c.x, c.y, c.w, c.h);
+      ctx.strokeStyle = isCur ? "#ffe840" : "#d8d8c8";
+      ctx.lineWidth = isCur ? 1 : 1;
+      ctx.fillStyle = isCur ? "#ffe840" : "#244830";
+      ctx.fillRect(c.x, c.y, c.w, 1);
+      ctx.fillRect(c.x, c.y + c.h - 1, c.w, 1);
+      ctx.fillRect(c.x, c.y, 1, c.h);
+      ctx.fillRect(c.x + c.w - 1, c.y, 1, c.h);
+      const tx = c.x + Math.floor(c.w / 2);
+      const ty = c.y + Math.floor((c.h - 5) / 2);
+      drawText(c.label, tx, ty, isCur ? "#fff898" : "#f8f8f0", "center");
+      // Tiny chip marker if bet placed
+      const placed = d.bets.find(b => b.key === c.key);
+      if (placed) {
+        ctx.fillStyle = "#ffe840";
+        ctx.fillRect(c.x + c.w - 4, c.y + 1, 3, 3);
+        ctx.fillStyle = "#141418";
+        ctx.fillRect(c.x + c.w - 3, c.y + 2, 1, 1);
+      }
+    }
+
+    // Bottom status / confirm box
+    if (cg.phase === "confirm") {
+      drawBox(2, H - 34, W - 4, 32);
+      drawText(freeOn ? "SPIN FREE " + fmtCompact(cg.lim.max) + "?" : ("SPIN " + fmtMoney(tot) + "? (" + d.bets.length + " BET" + (d.bets.length===1?"":"S") + ")"), 8, H - 28, "#982838");
+      drawText("\u25B6 A: SPIN NOW   B: EDIT", 8, H - 15, "#141418");
+    } else {
+      drawBox(2, H - 34, W - 4, 32);
+      const line1 = d.msg || (d.bets.length > 0 ? d.bets.length + " BET" + (d.bets.length>1?"S":"") + " PLACED" : "A:CHIP  B:BACK");
+      drawText(line1, 8, H - 28, "#141418");
+      drawText(freeOn ? "PICK 1 SPOT -> SPIN" : "ST:CHIP  SELECT SPIN", 8, H - 16, "#187840");
+    }
+    return;
+  }
+
+  // Spinning / Done wheel view
+  const cx = 80, cy = 62, R = 39;
+  // Wooden outer rim
+  ctx.fillStyle = "#482814";
+  ctx.beginPath(); ctx.arc(cx, cy, R + 3, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = "#d8b048";
+  ctx.beginPath(); ctx.arc(cx, cy, R + 1, 0, Math.PI * 2); ctx.fill();
+
+  const seg = (Math.PI * 2) / 37;
+  for (let i = 0; i < 37; i++) {
+    const n = ROULETTE_WHEEL[i];
+    const a0 = d.wheelAngle + i * seg - seg / 2;
+    const a1 = a0 + seg;
+    ctx.fillStyle = n === 0 ? "#189848" : ROULETTE_REDS.has(n) ? "#c82428" : "#181822";
+    ctx.beginPath();
+    ctx.moveTo(cx, cy);
+    ctx.arc(cx, cy, R - 2, a0, a1);
+    ctx.closePath();
+    ctx.fill();
+  }
+  // Inner hub
+  ctx.fillStyle = "#2c1c12";
+  ctx.beginPath(); ctx.arc(cx, cy, 18, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = "#d8b048";
+  ctx.beginPath(); ctx.arc(cx, cy, 5, 0, Math.PI * 2); ctx.fill();
+
+  // Ball
+  const br = cg.phase === "done" ? R - 6 : R - 5 - (clamp(d.spinTime / d.spinDur, 0, 1)) * 2;
+  const bx = Math.round(cx + Math.cos(d.ballAngle) * br);
+  const by = Math.round(cy + Math.sin(d.ballAngle) * br);
+  ctx.fillStyle = "#181820"; ctx.fillRect(bx - 3, by - 3, 6, 6);
+  ctx.fillStyle = "#f8f8f0"; ctx.fillRect(bx - 2, by - 2, 4, 4);
+
+  if (cg.phase === "done" && d.winNum !== null) {
+    const col = d.winNum === 0 ? "#189848" : ROULETTE_REDS.has(d.winNum) ? "#c82428" : "#1c1c26";
+    const flash = (Math.floor(globalTime * 8) % 2 === 0);
+    drawBox(8, 22, 34, 22, flash ? col : "#141418", "#f8d850", "#c8a038");
+    drawText(String(d.winNum), 25, 29, "#f8f8f0", "center");
+    // Show winning bets count on right
+    const hitCount = (d.winHits || []).length;
+    drawBox(118, 22, 34, 22, "#14141c", "#f8d850", "#685828");
+    drawText(hitCount + "/" + d.bets.length, 135, 25, hitCount > 0 ? "#80f0a0" : "#f06060", "center");
+    drawText("HIT", 135, 34, "#d8e0f0", "center");
+  } else {
+    drawText("SPINNING...", 80, 20, "#ffe868", "center");
+  }
+
+  if (cg.phase === "play") {
+    drawBox(2, H - 36, W - 4, 34);
+    drawText("WAGER: " + fmtMoney(cg.bet), 8, H - 28, "#141418");
+    drawText(d.bets.length + " BET" + (d.bets.length===1?"":"S") + " ON TABLE", 8, H - 16, "#505060");
+  } else {
+    drawBetFooter();
+  }
+}
+
+// ---------- 8.9 BIG SIX WHEEL (PREMIUM FLOOR 2+, 54 REAL SEGMENTS) ----------
+const BIGSIX_OPTS = [
+  { id: "1",     label: "$1",    mult: 1,  col: "#f0d040", txt: "#141418", count: 24 },
+  { id: "2",     label: "$2",    mult: 2,  col: "#3888e0", txt: "#f8f8f0", count: 15 },
+  { id: "5",     label: "$5",    mult: 5,  col: "#d83838", txt: "#f8f8f0", count: 7 },
+  { id: "10",    label: "$10",   mult: 10, col: "#30a858", txt: "#f8f8f0", count: 4 },
+  { id: "20",    label: "$20",   mult: 20, col: "#8848c8", txt: "#f8f8f0", count: 2 },
+  { id: "JOKER", label: "JOKER", mult: 40, col: "#f89020", txt: "#141418", count: 1 }
+];
+// Authentic 54-segment Big Six wheel distribution (24x$1, 15x$2, 7x$5, 4x$10, 2x$20, 1xJOKER, 1xSTAR)
+function buildBigSixSegments() {
+  const pool = [];
+  for (const o of BIGSIX_OPTS) {
+    for (let i = 0; i < o.count; i++) pool.push(o.id);
+  }
+  pool.push("STAR"); // 54th segment (house logo/star)
+  // Interleave evenly so colors look like a real carnival wheel
+  const out = [];
+  let idx = 0;
+  while (pool.length > 0) {
+    idx = (idx + 17) % pool.length;
+    out.push(pool.splice(idx, 1)[0]);
+  }
+  return out;
+}
+const BIGSIX_SEGMENTS = buildBigSixSegments();
+const BIGSIX_COLORS = { "1":"#f0d040", "2":"#3888e0", "5":"#d83838", "10":"#30a858", "20":"#8848c8", "JOKER":"#f89020", "STAR":"#f8f8f0" };
+
+function bigsixCalcPayout(pickId, landedId, bet) {
+  if (pickId !== landedId) return 0;
+  const opt = BIGSIX_OPTS.find(o => o.id === pickId);
+  if (!opt) return 0;
+  return bet * (opt.mult + 1); // pays mult:1 + original stake
+}
+
+function bigsixStart() {
+  const d = cg.data;
+  const pickIdx = d.pick || 0;
+  d.pick = pickIdx;
+  const segIdx = Math.floor(Math.random() * BIGSIX_SEGMENTS.length);
+  d.targetSeg = segIdx;
+  d.landed = BIGSIX_SEGMENTS[segIdx];
+  // Angle 0 at top pointer (-PI/2)
+  const step = (Math.PI * 2) / BIGSIX_SEGMENTS.length;
+  d.angle = 0;
+  d.targetAngle = Math.PI * 2 * 5 + (Math.PI * 2 - segIdx * step);
+  d.t = 0;
+  d.dur = 3.4;
+  d.lastSeg = -1;
+  d.flapKick = 0;
+  sfx("card");
+}
+
+function bigsixUpdate(dt) {
+  const d = cg.data;
+  d.t += dt;
+  const p = clamp(d.t / d.dur, 0, 1);
+  const ease = 1 - Math.pow(1 - p, 3.2);
+  d.angle = d.targetAngle * ease;
+  const step = (Math.PI * 2) / BIGSIX_SEGMENTS.length;
+  const curSeg = Math.floor((((Math.PI * 2 - (d.angle % (Math.PI * 2))) % (Math.PI * 2)) / step)) % BIGSIX_SEGMENTS.length;
+  if (curSeg !== d.lastSeg && p < 0.99) {
+    d.lastSeg = curSeg;
+    d.flapKick = 0.08;
+    sfx("peg", curSeg % 5);
+  }
+  if (d.flapKick > 0) d.flapKick = Math.max(0, d.flapKick - dt);
+  if (p >= 1) {
+    const pickOpt = BIGSIX_OPTS[d.pick || 0];
+    const pay = bigsixCalcPayout(pickOpt.id, d.landed, cg.bet);
+    const msg = d.landed === "JOKER" ? "JOKER! " + (pay > 0 ? "40:1 JACKPOT!" : "NO MATCH")
+      : (pay > 0 ? d.landed + " HIT! " + pickOpt.mult + ":1" : "HIT " + (d.landed === "STAR" ? "STAR" : "$" + d.landed));
+    finishGame(pay, msg);
+  }
+}
+
+function bigsixDraw() {
+  const d = cg.data;
+  const pickIdx = d.pick || 0;
+  const pickOpt = BIGSIX_OPTS[pickIdx];
+  drawText("BET:" + pickOpt.label + "(" + pickOpt.mult + ":1)", 6, 19, pickOpt.col);
+  if (cg.phase === "bet") drawText("ST:PICK", W - 6, 19, "#d8e0f0", "right");
+
+  const cx = 80, cy = 65, R = 36;
+  ctx.fillStyle = "#281810";
+  ctx.beginPath(); ctx.arc(cx, cy, R + 3, 0, Math.PI * 2); ctx.fill();
+
+  const step = (Math.PI * 2) / BIGSIX_SEGMENTS.length;
+  for (let i = 0; i < BIGSIX_SEGMENTS.length; i++) {
+    const a0 = -Math.PI / 2 + d.angle + i * step - step / 2;
+    const a1 = a0 + step;
+    const id = BIGSIX_SEGMENTS[i];
+    ctx.fillStyle = BIGSIX_COLORS[id] || "#888";
+    ctx.beginPath(); ctx.moveTo(cx, cy); ctx.arc(cx, cy, R, a0, a1); ctx.closePath(); ctx.fill();
+    // Outer peg
+    const px = Math.round(cx + Math.cos(a0) * (R + 1));
+    const py = Math.round(cy + Math.sin(a0) * (R + 1));
+    ctx.fillStyle = "#e8e8d8";
+    ctx.fillRect(px, py, 1, 1);
+  }
+  ctx.fillStyle = "#181820";
+  ctx.beginPath(); ctx.arc(cx, cy, 10, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = "#f8d850";
+  ctx.beginPath(); ctx.arc(cx, cy, 4, 0, Math.PI * 2); ctx.fill();
+
+  // Top flapper ticker
+  const fx = d.flapKick > 0 ? cx + 3 : cx;
+  ctx.fillStyle = "#c82028";
+  ctx.fillRect(cx - 3, cy - R - 5, 6, 5);
+  ctx.fillStyle = "#ffe868";
+  ctx.fillRect(fx - 1, cy - R - 1, 2, 5);
+
+  // Side legend chips
+  for (let i = 0; i < BIGSIX_OPTS.length; i++) {
+    const o = BIGSIX_OPTS[i];
+    const lx = i < 3 ? 4 : 128;
+    const ly = 35 + (i % 3) * 19;
+    drawBox(lx, ly, 28, 16, i === pickIdx ? o.col : "#1c1c28", i === pickIdx ? "#ffffff" : o.col, "#404050");
+    drawText(o.id === "JOKER" ? "JKR" : o.label, lx + 14, ly + 5, i === pickIdx ? o.txt : o.col, "center");
+  }
+
+  if (cg.phase === "play") {
+    drawBox(2, H - 36, W - 4, 34);
+    drawText("SPINNING BIG SIX...", 80, H - 22, "#141418", "center");
+  } else {
+    drawBetFooter();
+  }
+}
+
+// ---------- 8.10 BACCARAT (VIP FLOOR 3 & PENTHOUSE FLOOR 4) ----------
+const BACC_SIDES = ["PLAYER", "BANKER", "TIE"];
+const BILLY_BACC_LINES = [
+  "BANKER'S THE SMART PLAY.",
+  "SQUEEZE IT SLOW.",
+  "NEVER CHASE THE TIE.",
+  "NINE. PURE CLASS.",
+  "HOUSE ALWAYS WATCHES."
+];
+
+function baccCardVal(c) {
+  if (c.r === 0) return 1;
+  if (c.r >= 9) return 0;
+  return c.r + 1;
+}
+function baccHandVal(cards) {
+  let s = 0;
+  for (const c of cards) s += baccCardVal(c);
+  return s % 10;
+}
+
+function baccPlayHand(shoe) {
+  const pop = () => (shoe.length ? shoe.pop() : { r: Math.floor(Math.random() * 13), s: Math.floor(Math.random() * 4) });
+  const p = [pop(), pop()];
+  const b = [pop(), pop()];
+  const p2 = baccHandVal(p);
+  const b2 = baccHandVal(b);
+  const natural = p2 >= 8 || b2 >= 8;
+  if (!natural) {
+    let p3 = null;
+    if (p2 <= 5) {
+      p3 = pop();
+      p.push(p3);
+    }
+    if (p3 === null) {
+      if (b2 <= 5) b.push(pop());
+    } else {
+      const v = baccCardVal(p3);
+      let drawB = false;
+      if (b2 <= 2) drawB = true;
+      else if (b2 === 3) drawB = (v !== 8);
+      else if (b2 === 4) drawB = (v >= 2 && v <= 7);
+      else if (b2 === 5) drawB = (v >= 4 && v <= 7);
+      else if (b2 === 6) drawB = (v === 6 || v === 7);
+      if (drawB) b.push(pop());
+    }
+  }
+  const pv = baccHandVal(p), bv = baccHandVal(b);
+  const winner = pv > bv ? "PLAYER" : bv > pv ? "BANKER" : "TIE";
+  return { p, b, pv, bv, natural, winner };
+}
+
+function baccCalcPayout(sideIdx, winner, bet) {
+  const side = BACC_SIDES[sideIdx] || "PLAYER";
+  if (winner === "TIE") {
+    if (side === "TIE") return bet * 9; // 8:1 + stake
+    return bet; // push on PLAYER/BANKER
+  }
+  if (side === winner) {
+    if (side === "BANKER") return bet + Math.floor(bet * 0.95); // 1:1 minus 5% commission
+    return bet * 2; // 1:1 + stake
+  }
+  return 0;
+}
+
+function baccStart() {
+  const d = cg.data;
+  if (typeof d.side !== "number") d.side = 0;
+  // Fresh mini 8-deck shuffled shoe if low
+  const shoe = [];
+  for (let deck = 0; deck < 8; deck++) for (let s = 0; s < 4; s++) for (let r = 0; r < 13; r++) shoe.push({ r, s });
+  for (let i = shoe.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    const tmp = shoe[i]; shoe[i] = shoe[j]; shoe[j] = tmp;
+  }
+  const hand = baccPlayHand(shoe);
+  d.p = hand.p;
+  d.b = hand.b;
+  d.pv = hand.pv;
+  d.bv = hand.bv;
+  d.natural = hand.natural;
+  d.winner = hand.winner;
+  // Reveal sequence: P0, B0, P1, B1, optional P2, optional B2
+  d.seq = [{ who: "p", i: 0 }, { who: "b", i: 0 }, { who: "p", i: 1 }, { who: "b", i: 1 }];
+  if (d.p.length > 2) d.seq.push({ who: "p", i: 2 });
+  if (d.b.length > 2) d.seq.push({ who: "b", i: 2 });
+  d.step = 0;
+  d.squeeze = 0;
+  d.billyHere = (cg.floor === getHighestUnlockedFloor() && Math.random() < 0.65);
+  d.billyLine = BILLY_BACC_LINES[Math.floor(Math.random() * BILLY_BACC_LINES.length)];
+  sfx("card");
+}
+
+function baccUpdate(dt) {
+  const d = cg.data;
+  const speed = (just.a || held.a) ? 3.2 : 1.0;
+  d.squeeze += dt * speed * 1.15;
+  if (d.squeeze >= 1) {
+    d.squeeze = 0;
+    d.step += 1;
+    sfx("card");
+    if (d.step >= d.seq.length) {
+      const sideIdx = d.side || 0;
+      const pay = baccCalcPayout(sideIdx, d.winner, cg.bet);
+      const sideName = BACC_SIDES[sideIdx];
+      let msg;
+      if (d.winner === "TIE") {
+        msg = sideName === "TIE" ? "TIE 8:1! " + d.pv + "-" + d.bv : "TIE PUSH (" + d.pv + "-" + d.bv + ")";
+      } else if (sideName === d.winner) {
+        msg = d.winner + " " + d.pv + "-" + d.bv + (sideName === "BANKER" ? " (-5%)" : " WIN!");
+      } else {
+        msg = d.winner + " WINS " + d.pv + "-" + d.bv;
+      }
+      if (d.billyHere) {
+        d.billyLine = d.natural ? "NATURAL. CLEAN." : d.winner === "TIE" ? "TIE? HA. WILD." : "HOUSE SAW THAT.";
+      }
+      finishGame(pay, msg);
+    }
+  }
+}
+
+function baccDraw() {
+  const d = cg.data;
+  const sideIdx = d.side || 0;
+  const sideLabel = BACC_SIDES[sideIdx];
+  const oddsLabel = sideIdx === 1 ? "0.95:1" : sideIdx === 2 ? "8:1" : "1:1";
+  drawText("BET:" + sideLabel + " " + oddsLabel, 6, 19, sideIdx === 0 ? "#78b8ff" : sideIdx === 1 ? "#ff8888" : "#ffe868");
+  if (cg.phase === "bet") drawText("ST:SIDE", W - 6, 19, "#d8e0f0", "right");
+
+  // Compute revealed cards & live totals
+  const pVis = [], bVis = [];
+  let pSqueeze = -1, bSqueeze = -1;
+  if (cg.phase === "play" || cg.phase === "done") {
+    const revealed = cg.phase === "done" ? d.seq.length : d.step;
+    for (let k = 0; k < revealed && k < d.seq.length; k++) {
+      const s = d.seq[k];
+      if (s.who === "p") pVis[s.i] = d.p[s.i];
+      else bVis[s.i] = d.b[s.i];
+    }
+    if (cg.phase === "play" && d.step < d.seq.length) {
+      const cur = d.seq[d.step];
+      if (cur.who === "p") pSqueeze = cur.i;
+      else bSqueeze = cur.i;
+    }
+  }
+  const pShowCards = pVis.filter(Boolean);
+  const bShowCards = bVis.filter(Boolean);
+  const pTot = pShowCards.length > 0 ? baccHandVal(pShowCards) : "?";
+  const bTot = bShowCards.length > 0 ? baccHandVal(bShowCards) : "?";
+
+  // Player zone (left)
+  drawText("PLAYER:" + pTot, 8, 32, "#78b8ff");
+  for (let i = 0; i < 3; i++) {
+    const cx = 6 + i * 24, cy = 42;
+    if (pVis[i]) {
+      drawCard(pVis[i], cx, cy, false, cg.phase === "done" && d.winner === "PLAYER");
+    } else if (i === pSqueeze) {
+      drawCard(d.p[i], cx, cy, false, false);
+      const coverH = Math.max(0, Math.round((1 - d.squeeze) * 28));
+      ctx.fillStyle = "#284888"; ctx.fillRect(cx + 1, cy + 1, 20, coverH);
+      ctx.fillStyle = "#f0d060"; ctx.fillRect(cx + 1, cy + coverH, 20, 1);
+    } else if (cg.phase === "bet" && i < 2) {
+      drawCard(null, cx, cy, true, false);
+    }
+  }
+
+  // Banker zone (right)
+  drawText("BANKER:" + bTot, 84, 32, "#ff8888");
+  for (let i = 0; i < 3; i++) {
+    const cx = 84 + i * 24, cy = 42;
+    if (bVis[i]) {
+      drawCard(bVis[i], cx, cy, false, cg.phase === "done" && d.winner === "BANKER");
+    } else if (i === bSqueeze) {
+      drawCard(d.b[i], cx, cy, false, false);
+      const coverH = Math.max(0, Math.round((1 - d.squeeze) * 28));
+      ctx.fillStyle = "#782028"; ctx.fillRect(cx + 1, cy + 1, 20, coverH);
+      ctx.fillStyle = "#f0d060"; ctx.fillRect(cx + 1, cy + coverH, 20, 1);
+    } else if (cg.phase === "bet" && i < 2) {
+      drawCard(null, cx, cy, true, false);
+    }
+  }
+
+  // Optional Billy Doyle cameo watching from the side on his floor
+  if (d.billyHere) {
+    drawCharacter(140, 82, "billy", "left", 0, cg.floor);
+    drawBox(4, 78, 134, 24, "#1c1824", "#e8c048", "#605030");
+    drawText("BILLY:", 8, 82, "#ffe868");
+    drawText(d.billyLine.slice(0, 24), 8, 92, "#f8f8f0");
+  } else if (cg.phase === "play") {
+    drawText("HOLD A: FAST SQUEEZE", 80, 86, "#d8e0f0", "center");
+  } else if (cg.phase === "bet") {
+    drawText("P 1:1  B -5%  TIE 8:1", 80, 86, "#d8e0f0", "center");
+  }
+
+  if (cg.phase === "play") {
+    drawBox(2, H - 36, W - 4, 34);
+    drawText("SQUEEZING CARDS...", 80, H - 22, "#141418", "center");
+  } else {
+    drawBetFooter();
+  }
+}
+
 // ============================================================================
-// 8.9 EXPANSION: COLLECTOR VISITS, MORNING EVENTS, BILLY DOYLE & EVENT LOG
+// 8.11 EXPANSION: COLLECTOR VISITS, TOWN/DOORSTEP/CASINO EVENTS, BILLY DOYLE
 // ============================================================================
 
 // --- COLLECTOR VISITS (Days 10, 20, 27 @ 8PM, 30 @ 11PM) ---
@@ -4747,8 +5615,11 @@ function triggerCollectorVisit(dayNum, afterCb) {
     if (penaltyFn) penaltyFn();
     addEventLog(summary, outcome);
     cutsceneVance = null;
+    eventActor = null;
+    activeApproach = null;
     activeCollectorDay = null;
     activeCollectorFinish = null;
+    if (state.queuedCollector && state.queuedCollector.day === dayNum) state.queuedCollector = null;
     scene = "overworld";
     saveGame();
     const afterCheck = () => {
@@ -4813,9 +5684,9 @@ function makeCashOrDebtOptions(cost, payLabel, onPaid, altLabel, onAlt) {
 
 const MORNING_EVENTS = [
   // GOOD (6)
-  { id: "wallet", run: (done) => {
+  { id: "wallet", trigger: "town", npc: null, run: (done) => {
     const amt = scaledGain(200, 0.04, 200, 2000);
-    say({ s: "MORNING", t: "Found a thick wallet by the curb. " + fmtMoney(amt) + " inside, no ID on top." }, () => {
+    say({ s: "TOWN", t: "Found a thick wallet by the curb. " + fmtMoney(amt) + " inside, no ID on top." }, () => {
       askChoice("WALLET", [
         { label: "KEEP " + fmtCompact(amt), cb: () => {
           state.cash += amt; if (state.cash > state.stats.peakCash) state.stats.peakCash = state.cash;
@@ -4830,25 +5701,25 @@ const MORNING_EVENTS = [
       ]);
     });
   }},
-  { id: "comp_night", run: (done) => {
+  { id: "comp_night", trigger: "casino", npc: "cashier", run: (done) => {
     state.activeEffects.compGamesLeft = (state.activeEffects.compGamesLeft || 0) + 5;
     sfx("win"); addEventLog("Casino comp night", "5 FREE-E GAMES"); saveGame();
-    say({ s: "CASINO", t: "A comp card slipped under your door. Next 5 games cost 0 energy!" }, done);
+    say({ s: "CASINO", t: "Host flags you down: comp night! Next 5 games cost 0 energy!" }, done);
   }},
-  { id: "family_bonus", cond: () => !state.familyLeft, run: (done) => {
+  { id: "family_bonus", trigger: "doorstep", npc: "elena", cond: () => !state.familyLeft, run: (done) => {
     const amt = scaledGain(100, 0.02, 100, 1000);
     state.cash += amt; if (state.cash > state.stats.peakCash) state.stats.peakCash = state.cash;
     state.happiness = Math.min(100, state.happiness + 10);
     sfx("win"); addEventLog("Family bonus", "+" + fmtCompact(amt) + " H+10"); saveGame();
-    say({ s: "ELENA", t: "Got a small bonus at work! +" + fmtMoney(amt) + " and Happiness +10." }, done);
+    say({ s: "ELENA", t: "Before you go — got a bonus at work! +" + fmtMoney(amt) + " and Happiness +10." }, done);
   }},
-  { id: "gas_tip", cond: () => (state.day - (state.lastWorkedDay || -99)) <= 2, run: (done) => {
+  { id: "gas_tip", trigger: "town", npc: "rick", cond: () => (state.day - (state.lastWorkedDay || -99)) <= 2, run: (done) => {
     const amt = scaledGain(150, 0.03, 150, 1500);
     state.cash += amt; if (state.cash > state.stats.peakCash) state.stats.peakCash = state.cash;
     sfx("cash"); addEventLog("Station regular tip", "+" + fmtCompact(amt)); saveGame();
-    say({ s: "RICK", t: "A regular left you a heavy tip envelope: " + fmtMoney(amt) + "!" }, done);
+    say({ s: "RICK", t: "Hey! A station regular left you a tip envelope: " + fmtMoney(amt) + "!" }, done);
   }},
-  { id: "lucky_scratcher", run: (done) => {
+  { id: "lucky_scratcher", trigger: "town", npc: null, run: (done) => {
     const t = SCRATCHER_TIERS[2]; // $20 ticket
     const roll = Math.random();
     let acc = 0, win = null;
@@ -4866,7 +5737,7 @@ const MORNING_EVENTS = [
       say({ s: "MORNING", t: "Found a $20 scratcher in your coat... three mismatches. Worth a shot." }, done);
     }
   }},
-  { id: "found_chip", run: (done) => {
+  { id: "found_chip", trigger: "town", npc: null, run: (done) => {
     const amt = scaledGain(250, 0.03, 250, 2500);
     say({ s: "MORNING", t: "A stray casino chip glints by the drain. Worth " + fmtMoney(amt) + "." }, () => {
       askChoice("STRAY CHIP", [
@@ -4884,9 +5755,9 @@ const MORNING_EVENTS = [
     });
   }},
   // BAD (7)
-  { id: "car_broke", run: (done) => {
+  { id: "car_broke", trigger: "doorstep", npc: "family", run: (done) => {
     const cost = scaledCost(150, 0.08, 150, 2500);
-    say({ s: "MORNING", t: "Car won't turn over. Starter's dead. Repair is " + fmtMoney(cost) + "." }, () => {
+    say({ s: state.familyLeft ? "NEIGHBOR" : "ELENA", t: "Before you go — car won't turn over. Starter's dead. Repair is " + fmtMoney(cost) + "." }, () => {
       askChoice("CAR BROKE", makeCashOrDebtOptions(cost, "PAY", (how) => {
         addEventLog("Car broke down", how); saveGame();
         say("Mechanic fixed it (" + how + ").", done);
@@ -4897,9 +5768,9 @@ const MORNING_EVENTS = [
       }));
     });
   }},
-  { id: "fridge_died", run: (done) => {
+  { id: "fridge_died", trigger: "doorstep", npc: "family", run: (done) => {
     const cost = scaledCost(200, 0.06, 200, 3000);
-    say({ s: "MORNING", t: "The fridge hummed its last note. Food spoiled. Replace for " + fmtMoney(cost) + "." }, () => {
+    say({ s: state.familyLeft ? "NEIGHBOR" : "ELENA", t: "Before you go — the fridge died. Food spoiled. Replace for " + fmtMoney(cost) + "." }, () => {
       askChoice("FRIDGE DIED", makeCashOrDebtOptions(cost, "PAY", (how) => {
         addEventLog("Fridge died", how); saveGame();
         say("Stocked a cheap fridge (" + how + ").", done);
@@ -4910,7 +5781,7 @@ const MORNING_EVENTS = [
       }));
     });
   }},
-  { id: "banned_game", run: (done) => {
+  { id: "banned_game", trigger: "casino", npc: "dealer", run: (done) => {
     const fl = getHighestUnlockedFloor();
     const games = FLOORS[fl].games;
     const g = games[Math.floor(Math.random() * games.length)];
@@ -4918,14 +5789,14 @@ const MORNING_EVENTS = [
     sfx("lose"); addEventLog("Casino game ban", GAME_META[g].label + " (1D)"); saveGame();
     say({ s: "CASINO", t: "Pit boss flagged your card. No " + GAME_META[g].label + " for you today." }, done);
   }},
-  { id: "bad_sleep", run: (done) => {
+  { id: "bad_sleep", trigger: "body", npc: null, run: (done) => {
     state.energy = Math.max(1, Math.round(getMaxEnergy() * 0.7));
     sfx("lose"); addEventLog("Bad sleep", "70% ENERGY"); saveGame();
-    say({ s: "MORNING", t: "Sirens all night. You wake up wrecked at 70% energy." }, done);
+    say({ s: "YOU", t: "Sirens all night... woke up wrecked at 70% energy." }, done);
   }},
-  { id: "pipe_burst", run: (done) => {
+  { id: "pipe_burst", trigger: "doorstep", npc: "family", run: (done) => {
     const cost = scaledCost(250, 0.08, 250, 3500);
-    say({ s: "MORNING", t: "Pipe burst under the sink! Plumber wants " + fmtMoney(cost) + "." }, () => {
+    say({ s: state.familyLeft ? "NEIGHBOR" : "ELENA", t: "Before you go — pipe burst under the sink! Plumber wants " + fmtMoney(cost) + "." }, () => {
       askChoice("PIPE BURST", makeCashOrDebtOptions(cost, "PAY", (how) => {
         addEventLog("Pipe burst", how); saveGame();
         say("Pipe patched (" + how + ").", done);
@@ -4937,18 +5808,18 @@ const MORNING_EVENTS = [
       }));
     });
   }},
-  { id: "parking_ticket", run: (done) => {
+  { id: "parking_ticket", trigger: "doorstep", npc: "sunny", run: (done) => {
     const cost = scaledCost(100, 0.04, 100, 1500);
-    say({ s: "MORNING", t: "Orange ticket on the windshield. Street sweeping fine: " + fmtMoney(cost) + "." }, () => {
+    say({ s: "OFFICER", t: "Orange ticket on the windshield. Street sweeping fine: " + fmtMoney(cost) + "." }, () => {
       askChoice("TICKET", makeCashOrDebtOptions(cost, "PAY", (how) => {
         addEventLog("Parking ticket", how); saveGame();
         say("Fine handled (" + how + ").", done);
       }));
     });
   }},
-  { id: "power_surge", run: (done) => {
+  { id: "power_surge", trigger: "doorstep", npc: "hank", run: (done) => {
     const cost = scaledCost(150, 0.05, 150, 2000);
-    say({ s: "MORNING", t: "A storm surged the wiring. Electrician asks " + fmtMoney(cost) + "." }, () => {
+    say({ s: "TECH", t: "Storm surged your wiring. Electrician asks " + fmtMoney(cost) + "." }, () => {
       askChoice("POWER SURGE", makeCashOrDebtOptions(cost, "PAY", (how) => {
         addEventLog("Power surge", how); saveGame();
         say("Breakers replaced (" + how + ").", done);
@@ -4961,7 +5832,7 @@ const MORNING_EVENTS = [
     });
   }},
   // CHOICE / GAMBLE (7)
-  { id: "sure_thing", run: (done) => {
+  { id: "sure_thing", trigger: "doorstep", npc: "patron", run: (done) => {
     const cost = 500;
     say({ s: "STRANGER", t: "Psst. $500 buys a 'sure thing' dealer read for today. Deal?" }, () => {
       askChoice("TIP $500?", makeCashOrDebtOptions(cost, "PAY", (how) => {
@@ -4979,7 +5850,7 @@ const MORNING_EVENTS = [
       }));
     });
   }},
-  { id: "friend_loan", run: (done) => {
+  { id: "friend_loan", trigger: "doorstep", npc: "hank", run: (done) => {
     const amt = scaledCost(200, 0.10, 100, 5000);
     const due = state.day + 3 + Math.floor(Math.random() * 3); // 3-5 days
     say({ s: "OLD PAL", t: "I'm desperate. Lend me " + fmtMoney(amt) + "? I'll pay double in a few days." }, () => {
@@ -5003,7 +5874,7 @@ const MORNING_EVENTS = [
       ]);
     });
   }},
-  { id: "sell_car", cond: () => !state.shiftsPayHalved, run: (done) => {
+  { id: "sell_car", trigger: "town", npc: "patron", cond: () => !state.shiftsPayHalved, run: (done) => {
     const amt = scaledGain(3000, 0.20, 3000, 25000);
     say({ s: "BUYER", t: "Cash right now for your car: " + fmtMoney(amt) + ". Shifts'll pay half without it." }, () => {
       askChoice("SELL CAR?", [
@@ -5021,7 +5892,7 @@ const MORNING_EVENTS = [
       ]);
     });
   }},
-  { id: "bookie_token", run: (done) => {
+  { id: "bookie_token", trigger: "casino", npc: "patron", run: (done) => {
     say({ s: "BOOKIE", t: "Shady guy slips you a free $5,000 bet token. Good today only. Take it?" }, () => {
       askChoice("$5K TOKEN?", [
         { label: "TAKE IT", cb: () => {
@@ -5037,7 +5908,7 @@ const MORNING_EVENTS = [
       ]);
     });
   }},
-  { id: "pawn_watch", run: (done) => {
+  { id: "pawn_watch", trigger: "town", npc: "patron", run: (done) => {
     const amt = scaledGain(400, 0.05, 400, 4000);
     say({ s: "PAWN", t: "Pawn guy eyes your old watch. Offers " + fmtMoney(amt) + " right now." }, () => {
       askChoice("PAWN WATCH?", [
@@ -5054,7 +5925,7 @@ const MORNING_EVENTS = [
       ]);
     });
   }},
-  { id: "trash_duty", run: (done) => {
+  { id: "trash_duty", trigger: "town", npc: "rick", run: (done) => {
     const amt = scaledGain(100, 0.02, 100, 800);
     say({ s: "RICK", t: "Need someone to haul scrap off the books. " + fmtMoney(amt) + " for 15 energy." }, () => {
       askChoice("HAUL SCRAP?", [
@@ -5072,7 +5943,7 @@ const MORNING_EVENTS = [
       ]);
     });
   }},
-  { id: "street_dice", run: (done) => {
+  { id: "street_dice", trigger: "town", npc: "patron", run: (done) => {
     const bet = Math.min(Math.max(50, Math.floor(state.cash * 0.10)), 2000);
     say({ s: "SHOOTER", t: "Quick street roll? " + fmtMoney(bet) + " on one shot. Double or nothing." }, () => {
       const opts = [];
@@ -5109,18 +5980,138 @@ const MORNING_EVENTS = [
   }}
 ];
 
-function triggerMorningEvent(afterCb) {
+function resolveEventNpcKind(ev) {
+  if (!ev || !ev.npc) return null;
+  if (ev.npc === "family") return state.familyLeft ? "hank" : "elena";
+  return ev.npc;
+}
+
+function getEventById(id) {
+  return MORNING_EVENTS.find(e => e.id === id) || null;
+}
+
+// Roll today's morning event: body events return immediately to display on waking;
+// doorstep, town, and casino events are queued silently in state for world delivery.
+function rollMorningEvent() {
   const pool = MORNING_EVENTS.filter(ev => {
     if (ev.cond && !ev.cond()) return false;
     const last = state.eventRecent[ev.id];
     if (last !== undefined && state.day - last < 5) return false;
     return true;
   });
-  if (pool.length === 0) { if (afterCb) afterCb(); return; }
+  if (pool.length === 0) return null;
   const ev = pool[Math.floor(Math.random() * pool.length)];
   state.eventRecent[ev.id] = state.day;
+  if (ev.trigger === "body") {
+    saveGame();
+    return ev;
+  }
+  state.queuedEvent = {
+    id: ev.id,
+    trigger: ev.trigger,
+    stepsTarget: ev.trigger === "town" ? (10 + Math.floor(Math.random() * 21)) : 0,
+    stepsDone: 0,
+    day: state.day
+  };
   saveGame();
-  ev.run(afterCb || (() => {}));
+  return null;
+}
+
+function triggerMorningEvent(afterCb) {
+  const ev = rollMorningEvent();
+  if (ev) ev.run(afterCb || (() => {}));
+  else if (afterCb) afterCb();
+}
+
+function findApproachTile(mapId, px, py) {
+  const cands = [[0,2],[0,1],[1,1],[-1,1],[2,0],[-2,0],[1,0],[-1,0],[0,-1]];
+  for (const [dx, dy] of cands) {
+    const nx = px + dx, ny = py + dy;
+    if (!isBlocked(mapId, nx, ny, false)) return { x: nx, y: ny };
+  }
+  return { x: px, y: Math.min(MAPS[mapId].h - 2, py + 1) };
+}
+
+function startApproachCutscene(kind, spawnX, spawnY, targetX, targetY, floorNum, onArrive) {
+  const mapId = state.player.map;
+  const dir = spawnY > targetY ? "up" : spawnY < targetY ? "down" : spawnX > targetX ? "left" : "right";
+  state.player.dir = dir === "up" ? "down" : dir === "down" ? "up" : dir === "left" ? "right" : "left";
+  eventActor = {
+    map: mapId,
+    x: spawnX, y: spawnY,
+    drawX: spawnX * TILE, drawY: spawnY * TILE,
+    dir, kind, floor: floorNum || 1,
+    stepFrame: 0,
+    alertTimer: 0.6
+  };
+  activeApproach = {
+    alertTimer: 0.6,
+    targetX, targetY,
+    speed: 36,
+    stepAcc: 0,
+    onArrive
+  };
+  scene = "cutscene";
+  sfx("phone");
+}
+
+function startDoorstepCutscene(mode, payload) {
+  const px = state.player.x, py = state.player.y;
+  const spawnX = px;
+  const spawnY = Math.min(MAPS.town.h - 2, py + 2);
+  const targetX = px;
+  const targetY = py + 1;
+  if (mode === "collector") {
+    activeCollectorDay = payload;
+    startApproachCutscene("vance", spawnX, spawnY, targetX, targetY, 1, () => {
+      eventActor = null;
+      triggerCollectorVisit(payload);
+    });
+  } else {
+    const ev = getEventById(payload);
+    if (!ev) { state.queuedEvent = null; saveGame(); return; }
+    const kind = resolveEventNpcKind(ev) || "patron";
+    startApproachCutscene(kind, spawnX, spawnY, targetX, targetY, 1, () => {
+      state.queuedEvent = null;
+      saveGame();
+      ev.run(() => {
+        eventActor = null;
+        scene = "overworld";
+        saveGame();
+      });
+    });
+  }
+}
+
+function triggerQueuedEvent(evId) {
+  const ev = getEventById(evId);
+  if (!ev) { state.queuedEvent = null; saveGame(); return; }
+  state.queuedEvent = null;
+  saveGame();
+  const kind = resolveEventNpcKind(ev);
+  if (kind) {
+    const mapId = state.player.map;
+    const fl = mapId.startsWith("casino") ? (Number(mapId.slice(6)) || 1) : 1;
+    const sp = findApproachTile(mapId, state.player.x, state.player.y);
+    const dx = Math.sign(state.player.x - sp.x);
+    const dy = Math.sign(state.player.y - sp.y);
+    const dist = Math.abs(state.player.x - sp.x) + Math.abs(state.player.y - sp.y);
+    const targetX = dist > 1 ? state.player.x - dx : sp.x;
+    const targetY = dist > 1 ? state.player.y - dy : sp.y;
+    startApproachCutscene(kind, sp.x, sp.y, targetX, targetY, fl, () => {
+      ev.run(() => {
+        eventActor = null;
+        scene = "overworld";
+        saveGame();
+      });
+    });
+  } else {
+    scene = "cutscene";
+    ev.run(() => {
+      scene = "overworld";
+      saveGame();
+    });
+  }
 }
 
 function resolveDueLoans(afterCb) {
@@ -5555,8 +6546,38 @@ function drawBillyDuel() {
 // 9. OVERWORLD MOVEMENT, MAIN LOOP, TRANSITIONS & BOOT
 // ============================================================================
 function updateOverworld(dt) {
-  // Opening & Collector cutscenes skippable with B (collector only after first viewing)
+  // Opening & Collector / Doorstep / Event cutscenes
   if (scene === "cutscene") {
+    // Run NPC "!" alert + walk-up approach animation before dialogue starts
+    if (activeApproach && eventActor) {
+      if (activeApproach.alertTimer > 0) {
+        activeApproach.alertTimer -= dt;
+        eventActor.alertTimer = Math.max(0, activeApproach.alertTimer);
+        return;
+      }
+      const tx = activeApproach.targetX * TILE;
+      const ty = activeApproach.targetY * TILE;
+      const dx = tx - eventActor.drawX;
+      const dy = ty - eventActor.drawY;
+      const dist = Math.hypot(dx, dy);
+      if (dist > 1.2) {
+        const step = activeApproach.speed * dt;
+        eventActor.drawX += (dx / dist) * Math.min(step, dist);
+        eventActor.drawY += (dy / dist) * Math.min(step, dist);
+        activeApproach.stepAcc += dt;
+        eventActor.stepFrame = (Math.floor(activeApproach.stepAcc * 6) % 2) + 1;
+        return;
+      }
+      eventActor.x = activeApproach.targetX;
+      eventActor.y = activeApproach.targetY;
+      eventActor.drawX = tx;
+      eventActor.drawY = ty;
+      eventActor.stepFrame = 0;
+      const arrive = activeApproach.onArrive;
+      activeApproach = null;
+      if (arrive) arrive();
+      return;
+    }
     if (just.b) {
       if (activeCollectorDay !== null) {
         if (hasSeenCutscene("col" + activeCollectorDay)) {
@@ -5567,10 +6588,10 @@ function updateOverworld(dt) {
           if (fn) fn();
           return;
         }
-      } else {
+      } else if (cutsceneVance) {
         sfx("back");
         dlgQueue = []; dlgLines = []; dlgDoneCb = null;
-        cutsceneVance = null; scene = "overworld"; saveGame();
+        cutsceneVance = null; eventActor = null; activeApproach = null; scene = "overworld"; saveGame();
         return;
       }
     }
@@ -5598,15 +6619,38 @@ function updateOverworld(dt) {
       const key = state.player.x + "," + state.player.y;
       const w = MAPS[state.player.map].warps[key];
       if (w) { warpTo(w.map, w.x, w.y, w.dir); return; }
+      // Count steps in town for queued TOWN events (10-30 steps)
+      if (state.player.map === "town" && state.queuedEvent && state.queuedEvent.trigger === "town") {
+        state.queuedEvent.stepsDone = (state.queuedEvent.stepsDone || 0) + 1;
+        if (state.queuedEvent.stepsDone >= state.queuedEvent.stepsTarget) {
+          triggerQueuedEvent(state.queuedEvent.id);
+          return;
+        }
+      }
     }
     return;
   }
 
-  // Check queued collector visit (never interrupts casino games!)
-  if (pendingCollector !== null) {
+  // Check queued collector visit (Days 27/30 trigger anywhere outside the house, never mid-game)
+  if (state.queuedCollector && state.queuedCollector.trigger === "anywhere_outside" && state.player.map !== "home" && !state.collectorVisits[state.queuedCollector.day]) {
+    const dNum = state.queuedCollector.day;
+    state.queuedCollector = null;
+    triggerCollectorVisit(dNum);
+    return;
+  }
+
+  // Legacy in-memory fallback check (only outside house)
+  if (pendingCollector !== null && state.player.map !== "home") {
     const dNum = pendingCollector;
     pendingCollector = null;
     triggerCollectorVisit(dNum);
+    return;
+  }
+
+  // Trigger queued CASINO event when entering (or loaded inside) any casino floor
+  if (state.queuedEvent && state.queuedEvent.trigger === "casino" && state.player.map.startsWith("casino")) {
+    pendingCasinoEventFlag = false;
+    triggerQueuedEvent(state.queuedEvent.id);
     return;
   }
 
@@ -5693,12 +6737,14 @@ function tick(ts) {
           saveGame();
         }
       }
-      // Queue timed collector warnings (never interrupt a casino game!)
-      if (state.day === 27 && state.minute >= 20 * 60 && !state.collectorVisits[27] && pendingCollector !== 27) {
-        pendingCollector = 27;
+      // Queue timed collector warnings (saved in state; trigger outside home, never mid-game)
+      if (state.day === 27 && state.minute >= 20 * 60 && !state.collectorVisits[27] && (!state.queuedCollector || state.queuedCollector.day !== 27)) {
+        state.queuedCollector = { day: 27, trigger: "anywhere_outside" };
+        saveGame();
       }
-      if (state.day === 30 && state.minute >= 23 * 60 && !state.collectorVisits[30] && pendingCollector !== 30) {
-        pendingCollector = 30;
+      if (state.day === 30 && state.minute >= 23 * 60 && !state.collectorVisits[30] && (!state.queuedCollector || state.queuedCollector.day !== 30)) {
+        state.queuedCollector = { day: 30, trigger: "anywhere_outside" };
+        saveGame();
       }
       if (state.minute >= 1440) {
         state.minute = 1439;
