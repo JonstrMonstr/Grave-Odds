@@ -169,6 +169,7 @@
   </div>
 </div>
 <script src="public/portraits.js"></script>
+<script src="public/overworld.js"></script>
 <script>
 "use strict";
 // ============================================================================
@@ -194,6 +195,13 @@ const DAY_END_MINUTE = START_MINUTE + 1440; // 7:00 AM next day (24h cycle)
 // PATCH NOTES — add new versions to the TOP of this list
 // ============================================================================
 const PATCH_NOTES = [
+  {
+    version: "1.85",
+    title: "EVERYONE LOOKS LIKE THEMSELVES",
+    notes: [
+      "Every person in town has their own overworld sprite now, matching their portrait. No more recolors."
+    ]
+  },
   {
     version: "1.8",
     title: "FACES OF THE TOWN",
@@ -1712,192 +1720,97 @@ function drawPixelMap(rows, x, y, pal, scale) {
   }
 }
 
-// 16x16 Character pixel templates (4 directions + walk bob)
-// Palette keys: h=hair, s=skin, e=eye, c=coat/shirt, p=pants, b=boots, o=outline, a=hat/accent, g=tie/trim
-const CHAR_DOWN = [
-  "....oooooooo....",
-  "...oaaaaaaaao...",
-  "..oahhhhhhhhao..",
-  "..oohhhhhhhhoo..",
-  "..oassssssssao..",
-  "..osessssessso..",
-  "..osssssssssso..",
-  "...oossggssoo...",
-  "..occcggggccco..",
-  ".occcccggccccco.",
-  ".ossccccccccsso.",
-  "..ooccccccccoo..",
-  "...oppppppppo...",
-  "...oppp..pppo...",
-  "...obbo..obbo...",
-  "....oo....oo...."
-];
-const CHAR_UP = [
-  "....oooooooo....",
-  "...oaaaaaaaao...",
-  "..oahhhhhhhhao..",
-  "..oohhhhhhhhoo..",
-  "..oahhhhhhhhao..",
-  "..oohhhhhhhhoo..",
-  "..oohhhhhhhhoo..",
-  "...oooooooooo...",
-  "..occcccccccco..",
-  ".occcccccccccco.",
-  ".ossccccccccsso.",
-  "..ooccccccccoo..",
-  "...oppppppppo...",
-  "...oppp..pppo...",
-  "...obbo..obbo...",
-  "....oo....oo...."
-];
-const CHAR_LEFT = [
-  "....oooooooo....",
-  "...oaaaaaaaao...",
-  "..oahhhhhhhhao..",
-  "..oohhhhhhhhoo..",
-  "..oohhhsssssao..",
-  "..oohhsessssso..",
-  "..oohhssssssso..",
-  "...oossggssoo...",
-  "...occcggccco...",
-  "...occcccssso...",
-  "...occcccssso...",
-  "...oocccccccoo..",
-  "...oppppppppo...",
-  "...oppppppppo...",
-  "...obbbo.obbo...",
-  "....ooo...oo...."
-];
-function drawSpriteRowFlip(rows, x, y, pal, flipX) {
-  const rx = Math.round(x), ry = Math.round(y);
-  for (let r = 0; r < rows.length; r++) {
-    const line = rows[r];
-    const len = line.length;
-    for (let c = 0; c < len; c++) {
-      const ch = line[flipX ? (len - 1 - c) : c];
-      const col = pal[ch];
-      if (!col) continue;
-      ctx.fillStyle = col;
-      ctx.fillRect(rx + c, ry + r, 1, 1);
+// Overworld character rendering queue (drawn crisply from public/overworld.png on dctx)
+let hiResActors = [];
+let renderShakeX = 0, renderShakeY = 0;
+
+function resolveOverworldSpriteId(kind, name, mapId) {
+  const OW = window.GraveOverworld;
+  if (OW && typeof OW.resolveOverworldId === "function") {
+    return OW.resolveOverworldId(kind, name, mapId);
+  }
+  return kind || "player";
+}
+
+function drawCharacter(x, y, kind, dir, stepFrame, floorNum, name, mapId, postDraw) {
+  const spriteId = resolveOverworldSpriteId(kind, name, mapId);
+  hiResActors.push({
+    x,
+    y,
+    spriteId,
+    dir: dir || "down",
+    stepFrame: stepFrame || 0,
+    postDraw: postDraw || null
+  });
+}
+
+function drawHiResActors() {
+  if (hiResActors.length === 0) return;
+  const OW = window.GraveOverworld;
+  dctx.imageSmoothingEnabled = false;
+  for (let i = 0; i < hiResActors.length; i++) {
+    const a = hiResActors[i];
+    const rx = a.x, ry = a.y;
+    const isChild = a.spriteId === "toby";
+    const isWide = a.spriteId === "mr_gray" || a.spriteId === "billy_doyle";
+
+    // Subtle ground shadow under character feet in all directions
+    const shW = isChild ? 8 : (isWide ? 12 : 10);
+    const shX = Math.round((rx + (TILE - shW) / 2) * UI_SCALE);
+    const shY = Math.round((ry + 13) * UI_SCALE);
+    dctx.fillStyle = "rgba(0,0,0,0.28)";
+    dctx.fillRect(shX, shY, shW * UI_SCALE, 3 * UI_SCALE);
+
+    const beat = a.stepFrame & 3;
+    // Mirror horizontally on beat 3 for front/back views to alternate opposite legs;
+    // left/right beat 3 uses pre-rendered leg-mirrored walk-B canvases (body facing unchanged).
+    const flipX = beat === 3 && (a.dir === "down" || a.dir === "up");
+    const slice = OW ? OW.getSpriteSlice(a.spriteId, a.dir, beat) : null;
+    if (slice) {
+      // Exact 128x128 transparent RGBA atlas cell drawn at ~1.5 tiles tall (96px display height for adults):
+      // All adults span y: 4..123 (120px) -> 120/128 * 102 = 95.6px (~1.5 tiles);
+      // Toby spans y: 34..123 (90px) -> naturally smaller (~1.12 tiles);
+      // centered horizontally on tile, feet flush at tile bottom, alpha intact, no bob/halo/fallback.
+      const drawSize = 102;
+      const feetOffset = 99;
+      const dx = Math.round((rx + TILE / 2) * UI_SCALE - drawSize / 2);
+      const dy = Math.round((ry + TILE) * UI_SCALE - feetOffset);
+      if (flipX) {
+        dctx.save();
+        dctx.translate(dx + drawSize, dy);
+        dctx.scale(-1, 1);
+        dctx.drawImage(slice.img, slice.sx, slice.sy, slice.sw, slice.sh, 0, 0, drawSize, drawSize);
+        dctx.restore();
+      } else {
+        dctx.drawImage(slice.img, slice.sx, slice.sy, slice.sw, slice.sh, dx, dy, drawSize, drawSize);
+      }
     }
+
+    if (a.postDraw) a.postDraw(dctx);
   }
 }
 
-// Heavy-build sprite for Billy Doyle ("The House"): dark suit, broad shoulders, gold pinky ring (r)
-const BILLY_DOWN = [
-  "...oooooooooo...",
-  "..oahhhhhhhhao..",
-  ".oohhhhhhhhhhoo.",
-  ".oohsssssssshoo.",
-  ".oossessssessso.",
-  "..osssssssssso..",
-  ".ooocggwwggcooo.",
-  "occcccggggccccco",
-  "occccccggcccccco",
-  "ocssccccccccssco",
-  "orsrccccccccscco",
-  ".ooccccccccccoo.",
-  "..oppppppppppo..",
-  "..opppp..ppppo..",
-  "..obbbo..obbbo..",
-  "...ooo....ooo..."
-];
-const BILLY_UP = [
-  "...oooooooooo...",
-  "..oahhhhhhhhao..",
-  ".oohhhhhhhhhhoo.",
-  ".oohhhhhhhhhhoo.",
-  ".oohhhhhhhhhhoo.",
-  "..oooooooooooo..",
-  ".ooccccccccccoo.",
-  "occcccccccccccco",
-  "occcccccccccccco",
-  "ocssccccccccssco",
-  "orsrccccccccscco",
-  ".ooccccccccccoo.",
-  "..oppppppppppo..",
-  "..opppp..ppppo..",
-  "..obbbo..obbbo..",
-  "...ooo....ooo..."
-];
-const BILLY_LEFT = [
-  "...oooooooooo...",
-  "..oahhhhhhhhao..",
-  ".oohhhhhhhhhhoo.",
-  ".oohhhhsssssao..",
-  ".oohhhsessssso..",
-  "..oohhssssssso..",
-  "..oocggwwggco...",
-  "..occccggcccco..",
-  "..occccccsssro..",
-  "..occccccsssso..",
-  "..ooccccccccco..",
-  "..oppppppppppo..",
-  "..oppppppppppo..",
-  "..obbbbo.obbbo..",
-  "...oooo...ooo...",
-  "................"
-];
-
-function getCharPal(kind, floorNum) {
-  if (kind === "player") return { o:"#141418", h:"#382418", s:"#f0c098", e:"#181820", c:"#2860b8", p:"#2c3448", b:"#382418", a:"#285098", g:"#e8d068" };
-  if (kind === "elena")  return { o:"#181418", h:"#7a3820", s:"#f2c49e", e:"#181820", c:"#c85858", p:"#404868", b:"#4a2820", a:"#7a3820", g:"#f8e0c0" };
-  if (kind === "toby")   return { o:"#181418", h:"#58381c", s:"#f4caa6", e:"#181820", c:"#e8b838", p:"#345898", b:"#382820", a:"#d84040", g:"#ffffff" };
-  if (kind === "vance")  return { o:"#0c0c10", h:"#1c1c24", s:"#dfb490", e:"#0c0c10", c:"#242430", p:"#181820", b:"#0c0c10", a:"#181820", g:"#b82028" };
-  if (kind === "billy")  return { o:"#08080c", h:"#50505c", s:"#e4b68c", e:"#0c0c10", c:"#181820", p:"#101016", b:"#08080c", a:"#6e6e7c", g:"#c8a038", w:"#f4f4f0", r:"#ffe860" };
-  if (kind === "rick")   return { o:"#141418", h:"#483020", s:"#e8b890", e:"#181820", c:"#288848", p:"#304058", b:"#282018", a:"#206838", g:"#f0f0e0" };
-  if (kind === "hank")   return { o:"#141418", h:"#9898a0", s:"#e8ba94", e:"#181820", c:"#785838", p:"#384840", b:"#282018", a:"#604828", g:"#d8c098" };
-  if (kind === "sunny")  return { o:"#141418", h:"#d8a038", s:"#f4cca8", e:"#181820", c:"#388898", p:"#483858", b:"#382820", a:"#d8a038", g:"#f8f0d8" };
-  if (kind === "morris") return { o:"#141214", h:"#707078", s:"#e4b690", e:"#181820", c:"#584438", p:"#2c2c34", b:"#201814", a:"#584438", g:"#d8a840" };
-  if (kind === "gray")   return { o:"#0c0c10", h:"#b8bcc4", s:"#e0c4aa", e:"#181820", c:"#4c5058", p:"#2c3038", b:"#141418", a:"#4c5058", g:"#e0e0e0" };
-  if (kind === "dolly")  return { o:"#181418", h:"#884030", s:"#f4c8a2", e:"#181820", c:"#e86878", p:"#f4f0e8", b:"#482820", a:"#f4f0e8", g:"#f4f0e8" };
-  if (kind === "chef")   return { o:"#181418", h:"#f4f4ee", s:"#eab892", e:"#181820", c:"#f8f8f4", p:"#3c4048", b:"#201818", a:"#f8f8f4", g:"#b82830" };
-  if (kind === "prep")   return { o:"#181418", h:"#483024", s:"#e4b088", e:"#181820", c:"#346870", p:"#282c34", b:"#201818", a:"#f0eee8", g:"#d8a840" };
-  if (kind === "dpatronA") return { o:"#141418", h:"#684828", s:"#f0c098", e:"#181820", c:"#4870a8", p:"#2c3448", b:"#282018", a:"#305080", g:"#e8c860" };
-  if (kind === "dpatronB") return { o:"#141418", h:"#984838", s:"#f4caa6", e:"#181820", c:"#688848", p:"#383840", b:"#382820", a:"#486830", g:"#f0e0a0" };
-  if (kind === "dpatronC") return { o:"#141418", h:"#c8a048", s:"#f2c49e", e:"#181820", c:"#985878", p:"#343048", b:"#282020", a:"#784060", g:"#f8d888" };
-  if (kind === "dpatronD") return { o:"#141418", h:"#343038", s:"#e6b890", e:"#181820", c:"#b87838", p:"#2c3038", b:"#201818", a:"#885828", g:"#f0e8d0" };
-  if (kind === "vera")   return { o:"#141418", h:"#343048", s:"#eab892", e:"#181820", c:"#685898", p:"#2c283c", b:"#201820", a:"#685898", g:"#e8d080" };
-  if (kind === "cashier") {
-    const f = FLOORS[floorNum || 1];
-    return { o:"#141418", h:"#281c28", s:"#f0c4a0", e:"#181820", c:f.npcCoat, p:"#202028", b:"#141418", a:f.npcCoat, g:f.accent };
+function flushMapAndActorsToDisplay(clipTop) {
+  dctx.clearRect(0, 0, DW, DH);
+  dctx.imageSmoothingEnabled = false;
+  dctx.drawImage(gameBuf, 0, 0, DW, DH);
+  if (hiResActors.length > 0) {
+    dctx.save();
+    if (renderShakeX || renderShakeY) dctx.translate(renderShakeX * UI_SCALE, renderShakeY * UI_SCALE);
+    if (clipTop > 0) {
+      dctx.beginPath();
+      dctx.rect(0, clipTop * UI_SCALE, DW, (H - clipTop) * UI_SCALE);
+      dctx.clip();
+    }
+    drawHiResActors();
+    dctx.restore();
+    hiResActors = [];
   }
-  if (kind === "dealer") {
-    const f = FLOORS[floorNum || 1];
-    return { o:"#141418", h:"#201818", s:"#e8b894", e:"#181820", c:"#f0f0e8", p:"#202028", b:"#141418", a:"#202028", g:f.carpetA };
-  }
-  // patron
-  const f = FLOORS[floorNum || 1];
-  return { o:"#141418", h:"#604028", s:"#eab892", e:"#181820", c:floorNum===4?"#d8b848":floorNum===3?"#4860a0":floorNum===2?"#a84858":"#705848", p:"#282834", b:"#181414", a:"#483020", g:f.accent };
-}
-
-function drawCharacter(x, y, kind, dir, stepFrame, floorNum) {
-  const pal = getCharPal(kind, floorNum);
-  const rx = Math.round(x);
-  let ry = Math.round(y);
-  // Subtle GBC ground shadow
-  ctx.fillStyle = "rgba(0,0,0,0.28)";
-  ctx.fillRect(rx + (kind === "billy" ? 2 : 3), ry + 13, kind === "billy" ? 12 : 10, 3);
-  // Toby is shorter
-  if (kind === "toby") ry += 2;
-  const bob = (stepFrame === 1 || stepFrame === 2) ? -1 : 0;
-  let tpl = kind === "billy" ? BILLY_DOWN : CHAR_DOWN, flip = false;
-  if (dir === "up") tpl = kind === "billy" ? BILLY_UP : CHAR_UP;
-  else if (dir === "left") tpl = kind === "billy" ? BILLY_LEFT : CHAR_LEFT;
-  else if (dir === "right") { tpl = kind === "billy" ? BILLY_LEFT : CHAR_LEFT; flip = true; }
-  // Alternate leg stride pixels
-  drawSpriteRowFlip(tpl, rx, ry + bob, pal, flip);
-  if (stepFrame === 1) {
-    ctx.fillStyle = pal.b;
-    ctx.fillRect(rx + 3, ry + 13 + bob, 3, 2);
-    ctx.fillStyle = pal.o;
-    ctx.fillRect(rx + 9, ry + 14 + bob, 3, 1);
-  } else if (stepFrame === 2) {
-    ctx.fillStyle = pal.b;
-    ctx.fillRect(rx + 10, ry + 13 + bob, 3, 2);
-    ctx.fillStyle = pal.o;
-    ctx.fillRect(rx + 4, ry + 14 + bob, 3, 1);
-  }
+  // Clear gameBuf so post-FX (bubbles, day/night tint, glows, rain, HUD, menus) composite cleanly over actors
+  ctx.save();
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.clearRect(0, 0, W, H);
+  ctx.restore();
 }
 
 // 12x12 Slot / Scratcher symbols (centered inside 16x16 or box)
@@ -4135,10 +4048,13 @@ function stepNpcToward(n, tx, ty, allowDoorTiles) {
         if (!p) break;
         if (p[0] === n.x && p[1] === n.y) {
           if (canStep(cur[0], cur[1])) {
-            const ox = cur[0] - n.x, oy = cur[1] - n.y;
+            const oldX = n.x, oldY = n.y;
+            const ox = cur[0] - oldX, oy = cur[1] - oldY;
             n.dir = ox > 0 ? "right" : ox < 0 ? "left" : oy > 0 ? "down" : "up";
             n.x = cur[0]; n.y = cur[1];
-            n.stepFrame = ((n.stepFrame || 0) + 1) % 3;
+            n.walkAnim = { fx: oldX, fy: oldY, tx: cur[0], ty: cur[1], t: 0, dur: 0.28 };
+            n.drawX = oldX * TILE; n.drawY = oldY * TILE;
+            n.stepFrame = 1;
             return n.x === tx && n.y === ty;
           }
           break;
@@ -4158,18 +4074,53 @@ const TOWN_DOOR_MAP = {
   diner:   { outX: 26, outY: 4,  inX: 6, inY: 8 }
 };
 
+function settleNpcWalk(n) {
+  n.walkAnim = null;
+  delete n.drawX;
+  delete n.drawY;
+  n.stepFrame = 0;
+  if (n.postWalkDir) {
+    n.dir = n.postWalkDir;
+    n.postWalkDir = null;
+  }
+}
+
 function updateNpcWander(dt) {
-  if (activeNpcApproach || activeApproach || scene !== "overworld" || dlgActive() || choiceActive()) return;
+  if (activeNpcApproach || activeApproach || scene !== "overworld" || dlgActive() || choiceActive()) {
+    // Keep any stopped NPCs cleanly on idle while paused in dialogue/cutscene
+    if (!activeNpcApproach) {
+      for (const n of NPCS) {
+        if (n.walkAnim) settleNpcWalk(n);
+        else n.stepFrame = 0;
+      }
+    }
+    return;
+  }
   for (const n of NPCS) {
     if (n.alertTimer > 0) n.alertTimer = Math.max(0, n.alertTimer - dt);
     if (n.bubbleTimer > 0) n.bubbleTimer = Math.max(0, n.bubbleTimer - dt);
     if (!npcVisible(n)) continue;
 
-    // 1) Daily routine town NPCs (hank, sunny) — walk between town zones & indoors via doors
+    // Advance smooth continuous pixel walk with half-tile idle/walk alternation
+    let walkOverflow = 0;
+    if (n.walkAnim) {
+      n.walkAnim.t += dt;
+      if (n.walkAnim.t >= n.walkAnim.dur) {
+        walkOverflow = Math.min(n.walkAnim.t - n.walkAnim.dur, 0.05);
+        settleNpcWalk(n);
+      } else {
+        const f = clamp(n.walkAnim.t / n.walkAnim.dur, 0, 1);
+        n.drawX = (n.walkAnim.fx + (n.walkAnim.tx - n.walkAnim.fx) * f) * TILE;
+        n.drawY = (n.walkAnim.fy + (n.walkAnim.ty - n.walkAnim.fy) * f) * TILE;
+        n.stepFrame = (Math.floor(Math.min(f, 0.9999) * 4) + 1) & 3;
+        continue;
+      }
+    }
+
+    // 1) Daily routine town NPCs (hank, sunny) — smooth continuous walk between town zones & indoors
     if (n.routine) {
-      n.timer = (n.timer || 1) - dt;
+      n.timer = (n.timer !== undefined ? n.timer : 1) - dt;
       if (n.timer <= 0) {
-        n.timer = 0.72 + Math.random() * 0.45;
         const goal = getRoutineGoal(n);
         if (!goal) continue;
         // If NPC is on the wrong map, walk to appropriate door tile first then enter/exit
@@ -4178,20 +4129,24 @@ function updateNpcWander(dt) {
             const info = TOWN_DOOR_MAP[goal.map] || TOWN_DOOR_MAP.casino1;
             if (n.x === info.outX && n.y === info.outY) {
               if (!isNpcAt(goal.map, info.inX, info.inY, n.id) && !(state.player.map === goal.map && state.player.x === info.inX && state.player.y === info.inY)) {
-                n.map = goal.map; n.x = info.inX; n.y = info.inY; n.dir = "up";
-              }
+                settleNpcWalk(n);
+                n.map = goal.map; n.x = info.inX; n.y = info.inY; n.dir = "up"; n.timer = 0.2;
+              } else { n.timer = 0.4; }
             } else {
               stepNpcToward(n, info.outX, info.outY, false);
+              if (n.walkAnim) { n.walkAnim.t = walkOverflow; n.timer = 0; } else { n.timer = 0.4; }
             }
           } else {
             const info = TOWN_DOOR_MAP[n.map];
             if (!info) continue;
             if (n.x === info.inX && n.y === info.inY) {
               if (!isNpcAt("town", info.outX, info.outY, n.id) && !(state.player.map === "town" && state.player.x === info.outX && state.player.y === info.outY)) {
-                n.map = "town"; n.x = info.outX; n.y = info.outY; n.dir = "down";
-              }
+                settleNpcWalk(n);
+                n.map = "town"; n.x = info.outX; n.y = info.outY; n.dir = "down"; n.timer = 0.2;
+              } else { n.timer = 0.4; }
             } else {
               stepNpcToward(n, info.inX, info.inY, false);
+              if (n.walkAnim) { n.walkAnim.t = walkOverflow; n.timer = 0; } else { n.timer = 0.4; }
             }
           }
           continue;
@@ -4201,6 +4156,7 @@ function updateNpcWander(dt) {
           (TOWN_DOOR_MAP[n.map] && n.x === TOWN_DOOR_MAP[n.map].inX && n.y === TOWN_DOOR_MAP[n.map].inY);
         if (curDoorTile) {
           stepNpcToward(n, goal.x, goal.y, false);
+          if (n.walkAnim) { n.walkAnim.t = walkOverflow; n.timer = 0; } else { n.timer = 0.4; }
           continue;
         }
         if (n.x === goal.x && n.y === goal.y) {
@@ -4208,7 +4164,14 @@ function updateNpcWander(dt) {
           n.stepFrame = 0;
           n.timer = 2.6 + Math.random() * 2.5;
         } else {
-          stepNpcToward(n, goal.x, goal.y, false);
+          const arrived = stepNpcToward(n, goal.x, goal.y, false);
+          if (n.walkAnim) n.walkAnim.t = walkOverflow;
+          if (arrived) {
+            n.postWalkDir = goal.dir;
+            n.timer = 2.6 + Math.random() * 2.5;
+          } else {
+            n.timer = n.walkAnim ? 0 : 0.45;
+          }
         }
       }
       continue;
@@ -4235,12 +4198,13 @@ function updateNpcWander(dt) {
         continue;
       }
       if (n.target) {
-        n.timer = 0.68 + Math.random() * 0.35;
         const arrived = stepNpcToward(n, n.target.x, n.target.y, false);
+        if (n.walkAnim) n.walkAnim.t = walkOverflow;
         if (arrived) {
-          n.dir = n.target.dir;
-          n.stepFrame = 0;
+          n.postWalkDir = n.target.dir;
           n.timer = 2.5 + Math.random() * 2.8;
+        } else {
+          n.timer = n.walkAnim ? 0 : 0.45;
         }
         continue;
       }
@@ -4253,7 +4217,11 @@ function updateNpcWander(dt) {
         let nx = n.x + (d === "right" ? 1 : d === "left" ? -1 : 0);
         let ny = n.y + (d === "down" ? 1 : d === "up" ? -1 : 0);
         if (nx >= bx0 && nx <= bx1 && ny >= by0 && ny <= by1 && getTileAt(n.map, nx, ny) !== "D" && !isBlocked(n.map, nx, ny, false)) {
+          const oldX = n.x, oldY = n.y;
           n.x = nx; n.y = ny;
+          n.walkAnim = { fx: oldX, fy: oldY, tx: nx, ty: ny, t: 0, dur: 0.28 };
+          n.drawX = oldX * TILE; n.drawY = oldY * TILE;
+          n.stepFrame = 1;
         }
       }
     }
@@ -5907,6 +5875,8 @@ function interact() {
   // Check NPC first
   const npc = NPCS.find(n => n.map === mapId && npcVisible(n) && n.x === x && n.y === y);
   if (npc) {
+    settleNpcWalk(npc);
+    npc.dir = dirToward(npc.x, npc.y, state.player.x, state.player.y);
     sfx("select");
     if (npc.id === "rick") { openGasCounter(); return; }
     if (npc.id === "morris") { openPawnShop(); return; }
@@ -6007,19 +5977,21 @@ function interact() {
 // 7. OVERWORLD RENDERER, HUD & ALL MENU SCENES
 // ============================================================================
 // Tiny pixel umbrella drawn above outdoor NPCs during rain/storm
-function drawUmbrella(cx, cy, color) {
-  ctx.fillStyle = "#181820";
-  ctx.fillRect(cx + 2, cy - 5, 12, 2);
-  ctx.fillRect(cx + 4, cy - 7, 8, 2);
-  ctx.fillRect(cx + 1, cy - 3, 14, 2);
-  ctx.fillStyle = color;
-  ctx.fillRect(cx + 2, cy - 4, 12, 2);
-  ctx.fillRect(cx + 5, cy - 6, 6, 2);
-  ctx.fillStyle = "#f4f4ee";
-  ctx.fillRect(cx + 4, cy - 4, 2, 1);
-  ctx.fillRect(cx + 10, cy - 4, 2, 1);
-  ctx.fillStyle = "#483828";
-  ctx.fillRect(cx + 7, cy - 1, 2, 4);
+function drawUmbrella(cx, cy, color, targetCtx, scale) {
+  const g = targetCtx || ctx;
+  const s = scale || 1;
+  g.fillStyle = "#181820";
+  g.fillRect((cx + 2) * s, (cy - 5) * s, 12 * s, 2 * s);
+  g.fillRect((cx + 4) * s, (cy - 7) * s, 8 * s, 2 * s);
+  g.fillRect((cx + 1) * s, (cy - 3) * s, 14 * s, 2 * s);
+  g.fillStyle = color;
+  g.fillRect((cx + 2) * s, (cy - 4) * s, 12 * s, 2 * s);
+  g.fillRect((cx + 5) * s, (cy - 6) * s, 6 * s, 2 * s);
+  g.fillStyle = "#f4f4ee";
+  g.fillRect((cx + 4) * s, (cy - 4) * s, 2 * s, 1 * s);
+  g.fillRect((cx + 10) * s, (cy - 4) * s, 2 * s, 1 * s);
+  g.fillStyle = "#483828";
+  g.fillRect((cx + 7) * s, (cy - 1) * s, 2 * s, 4 * s);
 }
 
 // Grand bold marquee text ("CASINO") using crisp 4x6 block pixel glyphs
@@ -6062,15 +6034,21 @@ function drawMapScene(mapId, camOverrideX, camOverrideY, hidePlayer) {
     const f = clamp(moveAnim.t / moveAnim.dur, 0, 1);
     px = (moveAnim.fx + (moveAnim.tx - moveAnim.fx) * f) * TILE;
     py = (moveAnim.fy + (moveAnim.ty - moveAnim.fy) * f) * TILE;
-    pFrame = f < 0.75 ? (moveAnim.leg ? 1 : 2) : 0;
+    // 4-beat walk cycle advancing 1 beat per quarter-tile traveled (1=walk, 2=idle, 3=walk-mirror, 0=idle)
+    pFrame = (Math.floor(Math.min(f, 0.9999) * 4) + 1) & 3;
   }
+  // Reserve the 14px HUD strip outside the world viewport (title screen has no HUD)
+  const viewTop = hidePlayer ? 0 : 14;
+  const viewH = H - viewTop;
   let camX = camOverrideX !== undefined ? camOverrideX : px + 8 - W / 2;
-  let camY = camOverrideY !== undefined ? camOverrideY : py + 8 - H / 2;
+  let worldCamY = camOverrideY !== undefined ? camOverrideY : py - viewH / 2;
   if (m.w * TILE <= W) camX = -Math.floor((W - m.w * TILE) / 2);
   else camX = clamp(camX, 0, m.w * TILE - W);
-  if (m.h * TILE <= H) camY = -Math.floor((H - m.h * TILE) / 2);
-  else camY = clamp(camY, 0, m.h * TILE - H);
-  camX = Math.round(camX); camY = Math.round(camY);
+  if (m.h * TILE <= viewH) worldCamY = -Math.floor((viewH - m.h * TILE) / 2);
+  else worldCamY = clamp(worldCamY, 0, m.h * TILE - viewH);
+  camX = Math.round(camX);
+  worldCamY = Math.round(worldCamY);
+  const camY = worldCamY - viewTop;
 
   const per = getTimePeriod(state.minute);
   const wth = state.weather || "clear";
@@ -6080,10 +6058,16 @@ function drawMapScene(mapId, camOverrideX, camOverrideY, hidePlayer) {
 
   ctx.fillStyle = "#08080c";
   ctx.fillRect(0, 0, W, H);
+  ctx.save();
+  if (viewTop > 0) {
+    ctx.beginPath();
+    ctx.rect(0, viewTop, W, viewH);
+    ctx.clip();
+  }
   const c0 = Math.max(0, Math.floor(camX / TILE));
   const c1 = Math.min(m.w - 1, Math.ceil((camX + W) / TILE));
-  const r0 = Math.max(0, Math.floor(camY / TILE));
-  const r1 = Math.min(m.h - 1, Math.ceil((camY + H) / TILE));
+  const r0 = Math.max(0, Math.floor(worldCamY / TILE));
+  const r1 = Math.min(m.h - 1, Math.ceil((worldCamY + viewH) / TILE));
   for (let r = r0; r <= r1; r++) {
     for (let c = c0; c <= c1; c++) {
       drawTile(m.grid[r][c], c * TILE - camX, r * TILE - camY, mapId, c, r);
@@ -6321,92 +6305,92 @@ function drawMapScene(mapId, camOverrideX, camOverrideY, hidePlayer) {
 
   // Sort characters by Y for authentic GBC overlap
   const actors = [];
+  const bubbles = [];
   for (const n of NPCS) {
     if (n.map === mapId && npcVisible(n)) {
       const nx = n.drawX !== undefined ? n.drawX : n.x * TILE;
       const ny = n.drawY !== undefined ? n.drawY : n.y * TILE;
       actors.push({ y: ny, draw: () => {
         if (n.id === "cash1" && mapId === "casino1") {
-          drawCharacter(nx + 8 - camX, ny - 5 - camY, n.kind, n.dir, 0, n.floor);
-          // Redraw oak counter front lip so MINA stands cleanly behind the desk
           const cx = 2 * TILE - camX, cy = 1 * TILE - camY;
-          ctx.fillStyle = "#a87038"; ctx.fillRect(cx, cy + 5, 32, 2);
-          ctx.fillStyle = "#6e421e"; ctx.fillRect(cx, cy + 7, 32, 6);
-          ctx.fillStyle = "#e0b848"; ctx.fillRect(cx, cy + 12, 32, 1);
+          drawCharacter(nx + 8 - camX, ny - 2 - camY, n.kind, n.dir, 0, n.floor, n.name, mapId, (g) => {
+            // Redraw oak counter front lip so MINA stands cleanly behind the desk
+            g.fillStyle = "#a87038"; g.fillRect(cx * UI_SCALE, (cy + 5) * UI_SCALE, 32 * UI_SCALE, 2 * UI_SCALE);
+            g.fillStyle = "#6e421e"; g.fillRect(cx * UI_SCALE, (cy + 7) * UI_SCALE, 32 * UI_SCALE, 6 * UI_SCALE);
+            g.fillStyle = "#e0b848"; g.fillRect(cx * UI_SCALE, (cy + 12) * UI_SCALE, 32 * UI_SCALE, 1 * UI_SCALE);
+          });
           return;
         }
         const seatShiftY = (mapId === "diner" && n.dinerSeated) ? (n.seatType === "stool" ? -2 : (n.dir === "down" ? 1 : -1)) : 0;
-        drawCharacter(nx - camX, ny + seatShiftY - camY, n.kind, n.dir, n.stepFrame || 0, n.floor);
-        // Diner life overlays: chef hat & flipping spatula, waitress silver tray, patron 2-frame cup/fork lift!
-        if (mapId === "diner") {
-          const dpx = Math.round(nx - camX), dpy = Math.round(ny + seatShiftY - camY);
-          if (n.dinerChef) {
-            // Crisp white chef toque hat
-            ctx.fillStyle = "#201818"; ctx.fillRect(dpx + 4, dpy - 4, 8, 5);
-            ctx.fillStyle = "#f8f8f4"; ctx.fillRect(dpx + 5, dpy - 3, 6, 4);
-            // Animated spatula flipping at the grill
-            const flip = steady ? 0 : (Math.floor(globalTime * 4) % 2);
-            ctx.fillStyle = "#8a929e"; ctx.fillRect(dpx + 12, dpy + 6 - flip * 2, 2, 4);
-            ctx.fillStyle = "#2c3038"; ctx.fillRect(dpx + 11, dpy + 4 - flip * 2, 4, 2);
-          } else if (n.dinerWaitress) {
-            // Silver serving tray with white plate & red coffee mug
-            const tx = dpx + (n.dir === "left" ? -4 : n.dir === "right" ? 10 : 3);
-            const ty = dpy + 7;
-            ctx.fillStyle = "#484e58"; ctx.fillRect(tx, ty + 1, 9, 2);
-            ctx.fillStyle = "#d8dce4"; ctx.fillRect(tx, ty, 9, 2);
-            ctx.fillStyle = "#f8f4ea"; ctx.fillRect(tx + 1, ty - 2, 4, 2);
-            ctx.fillStyle = "#c83838"; ctx.fillRect(tx + 6, ty - 2, 2, 2);
-          } else if (n.dinerSeated) {
-            // Occasional simple 2-frame eating/sipping animation
-            const sip = steady ? 0 : (((Math.floor(globalTime * 1.4) + n.x + n.y) % 5) === 0 ? 1 : 0);
-            const hx = dpx + (n.dir === "up" ? 10 : 4);
-            const hy = dpy + (sip ? 6 : 9);
-            ctx.fillStyle = (n.x % 2 === 0) ? "#d84848" : "#f8f4ea";
-            ctx.fillRect(hx, hy, 2, 3);
-            if (sip) { ctx.fillStyle = "#c8c8d0"; ctx.fillRect(hx + 1, hy - 1, 1, 1); }
+        const dpx = Math.round(nx - camX), dpy = Math.round(ny + seatShiftY - camY);
+        const postOverlay = (g) => {
+          // Diner life overlays: flipping spatula (Gus already wears chef toque in overworld.png), waitress tray, patron sip
+          if (mapId === "diner") {
+            if (n.dinerChef) {
+              const flip = steady ? 0 : (Math.floor(globalTime * 4) % 2);
+              g.fillStyle = "#8a929e"; g.fillRect((dpx + 12) * UI_SCALE, (dpy + 6 - flip * 2) * UI_SCALE, 2 * UI_SCALE, 4 * UI_SCALE);
+              g.fillStyle = "#2c3038"; g.fillRect((dpx + 11) * UI_SCALE, (dpy + 4 - flip * 2) * UI_SCALE, 4 * UI_SCALE, 2 * UI_SCALE);
+            } else if (n.dinerWaitress) {
+              const tx = dpx + (n.dir === "left" ? -4 : n.dir === "right" ? 10 : 3);
+              const ty = dpy + 7;
+              g.fillStyle = "#484e58"; g.fillRect(tx * UI_SCALE, (ty + 1) * UI_SCALE, 9 * UI_SCALE, 2 * UI_SCALE);
+              g.fillStyle = "#d8dce4"; g.fillRect(tx * UI_SCALE, ty * UI_SCALE, 9 * UI_SCALE, 2 * UI_SCALE);
+              g.fillStyle = "#f8f4ea"; g.fillRect((tx + 1) * UI_SCALE, (ty - 2) * UI_SCALE, 4 * UI_SCALE, 2 * UI_SCALE);
+              g.fillStyle = "#c83838"; g.fillRect((tx + 6) * UI_SCALE, (ty - 2) * UI_SCALE, 2 * UI_SCALE, 2 * UI_SCALE);
+            } else if (n.dinerSeated) {
+              const sip = steady ? 0 : (((Math.floor(globalTime * 1.4) + n.x + n.y) % 5) === 0 ? 1 : 0);
+              const hx = dpx + (n.dir === "up" ? 10 : 4);
+              const hy = dpy + (sip ? 6 : 9);
+              g.fillStyle = (n.x % 2 === 0) ? "#d84848" : "#f8f4ea";
+              g.fillRect(hx * UI_SCALE, hy * UI_SCALE, 2 * UI_SCALE, 3 * UI_SCALE);
+              if (sip) { g.fillStyle = "#c8c8d0"; g.fillRect((hx + 1) * UI_SCALE, (hy - 1) * UI_SCALE, UI_SCALE, UI_SCALE); }
+            }
           }
-        }
-        // Cute pixel umbrellas for outdoor NPCs in rain/storm
-        if (mapId === "town" && wet) {
-          const uCol = n.id === "sunny" ? "#f06890" : "#3878b8";
-          drawUmbrella(Math.round(nx - camX), Math.round(ny - camY), uCol);
-        }
+          // Cute pixel umbrellas for outdoor NPCs in rain/storm (positioned above 1.5-tile head)
+          if (mapId === "town" && wet) {
+            const uCol = n.id === "sunny" ? "#f06890" : "#3878b8";
+            drawUmbrella(nx - camX, ny - camY - 8, uCol, g, UI_SCALE);
+          }
+        };
+        drawCharacter(nx - camX, ny + seatShiftY - camY, n.kind, n.dir, n.stepFrame || 0, n.floor, n.name, mapId, postOverlay);
         if (n.alertTimer > 0 || (n.bubbleTimer > 0 && n.bubbleKind === "alert")) {
-          const bx = Math.round(nx - camX + 3);
-          const by = Math.round(ny - camY - (mapId === "town" && wet ? 18 : 12));
-          ctx.fillStyle = "#181820"; ctx.fillRect(bx, by, 10, 11);
-          ctx.fillStyle = "#f8f8f0"; ctx.fillRect(bx + 1, by + 1, 8, 9);
-          drawText("!", bx + 3, by + 3, "#c82028");
+          bubbles.push({
+            x: Math.round(nx - camX + 3),
+            y: Math.round(ny - camY - (mapId === "town" && wet ? 26 : 20)),
+            bg: "#f8f8f0", ch: "!", fg: "#c82028", tx: 3
+          });
         } else if (n.bubbleTimer > 0 && n.bubbleKind === "note") {
-          const bx = Math.round(nx - camX + 3);
-          const by = Math.round(ny - camY - 12);
-          ctx.fillStyle = "#181820"; ctx.fillRect(bx, by, 10, 11);
-          ctx.fillStyle = "#fff8dc"; ctx.fillRect(bx + 1, by + 1, 8, 9);
-          drawText("\u266A", bx + 2, by + 3, "#d08810");
+          bubbles.push({
+            x: Math.round(nx - camX + 3),
+            y: Math.round(ny - camY - 20),
+            bg: "#fff8dc", ch: "\u266A", fg: "#d08810", tx: 2
+          });
         }
       }});
     }
   }
   if (cutsceneVance && (cutsceneVance.map ? cutsceneVance.map === mapId : mapId === "home")) {
-    actors.push({ y: cutsceneVance.y * TILE, draw: () => drawCharacter(cutsceneVance.x * TILE - camX, cutsceneVance.y * TILE - camY, "vance", cutsceneVance.dir, 0, 1) });
+    actors.push({ y: cutsceneVance.y * TILE, draw: () => drawCharacter(cutsceneVance.x * TILE - camX, cutsceneVance.y * TILE - camY, "vance", cutsceneVance.dir, 0, 1, "MR. VANCE", mapId) });
   }
   if (eventActor && eventActor.map === mapId) {
     const ex = eventActor.drawX !== undefined ? eventActor.drawX : eventActor.x * TILE;
     const ey = eventActor.drawY !== undefined ? eventActor.drawY : eventActor.y * TILE;
     actors.push({ y: ey, draw: () => {
-      drawCharacter(ex - camX, ey - camY, eventActor.kind, eventActor.dir, eventActor.stepFrame || 0, eventActor.floor || 1);
-      if (mapId === "town" && wet) drawUmbrella(Math.round(ex - camX), Math.round(ey - camY), "#6858a8");
+      const evPost = (mapId === "town" && wet)
+        ? (g) => drawUmbrella(ex - camX, ey - camY - 8, "#6858a8", g, UI_SCALE)
+        : null;
+      drawCharacter(ex - camX, ey - camY, eventActor.kind, eventActor.dir, eventActor.stepFrame || 0, eventActor.floor || 1, eventActor.name || null, mapId, evPost);
       if (eventActor.alertTimer > 0) {
-        const bx = Math.round(ex - camX + 3);
-        const by = Math.round(ey - camY - (mapId === "town" && wet ? 18 : 12));
-        ctx.fillStyle = "#181820"; ctx.fillRect(bx, by, 10, 11);
-        ctx.fillStyle = "#f8f8f0"; ctx.fillRect(bx + 1, by + 1, 8, 9);
-        drawText("!", bx + 3, by + 3, "#c82028");
+        bubbles.push({
+          x: Math.round(ex - camX + 3),
+          y: Math.round(ey - camY - (mapId === "town" && wet ? 26 : 20)),
+          bg: "#f8f8f0", ch: "!", fg: "#c82028", tx: 3
+        });
       }
     }});
   }
   if (!hidePlayer) {
-    actors.push({ y: py, draw: () => drawCharacter(px - camX, py - camY, "player", state.player.dir, pFrame, 1) });
+    actors.push({ y: py, draw: () => drawCharacter(px - camX, py - camY, "player", state.player.dir, pFrame, 1, "PLAYER", mapId) });
   }
   actors.sort((a, b) => a.y - b.y);
   for (const a of actors) a.draw();
@@ -6423,6 +6407,25 @@ function drawMapScene(mapId, camOverrideX, camOverrideY, hidePlayer) {
       ctx.fillStyle = "rgba(235,235,240," + alpha.toFixed(2) + ")";
       ctx.fillRect(sx, sy, 3 + Math.floor(t * 2), 3 + Math.floor(t * 2));
     }
+  }
+
+  ctx.restore();
+
+  // Blit world + crisp hi-res overworld sprites to display canvas, then draw bubbles/tints/rain/HUD on top
+  flushMapAndActorsToDisplay(viewTop);
+
+  ctx.save();
+  if (viewTop > 0) {
+    ctx.beginPath();
+    ctx.rect(0, viewTop, W, viewH);
+    ctx.clip();
+  }
+
+  for (let i = 0; i < bubbles.length; i++) {
+    const b = bubbles[i];
+    ctx.fillStyle = "#181820"; ctx.fillRect(b.x, b.y, 10, 11);
+    ctx.fillStyle = b.bg; ctx.fillRect(b.x + 1, b.y + 1, 8, 9);
+    drawText(b.ch, b.x + b.tx, b.y + 3, b.fg);
   }
 
   // Day/night + weather tint
@@ -6464,6 +6467,8 @@ function drawMapScene(mapId, camOverrideX, camOverrideY, hidePlayer) {
       ctx.fillRect(0, 0, W, H);
     }
   }
+
+  ctx.restore();
 }
 
 function drawOverworldHUD() {
@@ -7264,6 +7269,7 @@ function updateDebtPay() {
 }
 function drawDebtPay() {
   drawMapScene(state.player.map);
+  drawOverworldHUD();
   drawBox(12, 26, W - 24, 92);
   drawText("PAY DEBT", 80, 34, "#982838", "center");
   drawText("CASH: " + fmtMoney(state.cash), 20, 48, "#187840");
@@ -10968,7 +10974,7 @@ function baccDraw() {
 
   // Optional Billy Doyle cameo watching from the side on his floor
   if (d.billyHere) {
-    drawCharacter(140, 82, "billy", "left", 0, cg.floor);
+    drawCharacter(140, 82, "billy", "left", 0, cg.floor, "BILLY", "casino" + cg.floor);
     drawBox(4, 78, 134, 24, "#1c1824", "#e8c048", "#605030");
     drawText("BILLY:", 8, 82, "#ffe868");
     drawText(d.billyLine.slice(0, 24), 8, 92, "#f8f8f0");
@@ -12280,11 +12286,11 @@ function updateOverworld(dt) {
         const dist = Math.hypot(dx, dy);
         n.dir = dirToward(n.x, n.y, nextTile.x, nextTile.y);
         if (dist > 1.0) {
-          const step = ap.speed * dt;
-          n.drawX += (dx / dist) * Math.min(step, dist);
-          n.drawY += (dy / dist) * Math.min(step, dist);
-          ap.stepAcc += dt;
-          n.stepFrame = (Math.floor(ap.stepAcc * 7) % 2) + 1;
+          const moved = Math.min(ap.speed * dt, dist);
+          n.drawX += (dx / dist) * moved;
+          n.drawY += (dy / dist) * moved;
+          ap.walkDist = (ap.walkDist || 0) + moved;
+          n.stepFrame = (Math.floor(ap.walkDist / (TILE / 4)) + 1) & 3;
           return;
         }
         n.x = nextTile.x;
@@ -12319,11 +12325,11 @@ function updateOverworld(dt) {
       const dy = ty - eventActor.drawY;
       const dist = Math.hypot(dx, dy);
       if (dist > 1.2) {
-        const step = activeApproach.speed * dt;
-        eventActor.drawX += (dx / dist) * Math.min(step, dist);
-        eventActor.drawY += (dy / dist) * Math.min(step, dist);
-        activeApproach.stepAcc += dt;
-        eventActor.stepFrame = (Math.floor(activeApproach.stepAcc * 6) % 2) + 1;
+        const moved = Math.min(activeApproach.speed * dt, dist);
+        eventActor.drawX += (dx / dist) * moved;
+        eventActor.drawY += (dy / dist) * moved;
+        activeApproach.walkDist = (activeApproach.walkDist || 0) + moved;
+        eventActor.stepFrame = (Math.floor(activeApproach.walkDist / (TILE / 4)) + 1) & 3;
         return;
       }
       eventActor.x = activeApproach.targetX;
@@ -12366,33 +12372,33 @@ function updateOverworld(dt) {
   // NPC wandering
   updateNpcWander(dt);
 
-  // Smooth step animation
+  // Smooth continuous pixel step animation (carries overflow cleanly into next tile when holding direction)
+  let moveOverflow = 0;
   if (moveAnim.active) {
     moveAnim.t += dt;
-    if (moveAnim.t >= moveAnim.dur) {
-      moveAnim.active = false;
-      state.player.x = moveAnim.tx;
-      state.player.y = moveAnim.ty;
-      // Intercept heading for front door inside home before warping out
-      if (state.player.map === "home") {
-        const atDoor = state.player.y === 8 && (state.player.x === 4 || state.player.x === 5);
-        const approachingDoor = state.player.y === 7 && (state.player.x === 4 || state.player.x === 5) && moveAnim.fy < 7;
-        if ((atDoor || approachingDoor) && checkHomeDoorIntercept()) return;
-      }
-      // Check step warp
-      const key = state.player.x + "," + state.player.y;
-      const w = MAPS[state.player.map].warps[key];
-      if (w) { warpTo(w.map, w.x, w.y, w.dir); return; }
-      // Count steps in town for queued TOWN events (10-30 steps)
-      if (state.player.map === "town" && state.queuedEvent && state.queuedEvent.trigger === "town") {
-        state.queuedEvent.stepsDone = (state.queuedEvent.stepsDone || 0) + 1;
-        if (state.queuedEvent.stepsDone >= state.queuedEvent.stepsTarget) {
-          triggerQueuedEvent(state.queuedEvent.id);
-          return;
-        }
+    if (moveAnim.t < moveAnim.dur) return;
+    moveOverflow = Math.min(moveAnim.t - moveAnim.dur, moveAnim.dur * 0.5);
+    moveAnim.active = false;
+    state.player.x = moveAnim.tx;
+    state.player.y = moveAnim.ty;
+    // Intercept heading for front door inside home before warping out
+    if (state.player.map === "home") {
+      const atDoor = state.player.y === 8 && (state.player.x === 4 || state.player.x === 5);
+      const approachingDoor = state.player.y === 7 && (state.player.x === 4 || state.player.x === 5) && moveAnim.fy < 7;
+      if ((atDoor || approachingDoor) && checkHomeDoorIntercept()) return;
+    }
+    // Check step warp
+    const key = state.player.x + "," + state.player.y;
+    const w = MAPS[state.player.map].warps[key];
+    if (w) { warpTo(w.map, w.x, w.y, w.dir); return; }
+    // Count steps in town for queued TOWN events (10-30 steps)
+    if (state.player.map === "town" && state.queuedEvent && state.queuedEvent.trigger === "town") {
+      state.queuedEvent.stepsDone = (state.queuedEvent.stepsDone || 0) + 1;
+      if (state.queuedEvent.stepsDone >= state.queuedEvent.stepsTarget) {
+        triggerQueuedEvent(state.queuedEvent.id);
+        return;
       }
     }
-    return;
   }
 
   // Check queued collector visit (Days 27/30 trigger anywhere outside the house, never mid-game)
@@ -12426,7 +12432,7 @@ function updateOverworld(dt) {
   // Interact with A button
   if (just.a) { interact(); return; }
 
-  // Movement input (instant turn or smooth step)
+  // Movement input (instant turn or smooth continuous pixel step)
   const dir = getActiveDir();
   if (dir) {
     state.player.dir = dir;
@@ -12448,7 +12454,7 @@ function updateOverworld(dt) {
       if (just[dir]) sfx("bump");
       return;
     }
-    moveAnim.active = true; moveAnim.t = 0;
+    moveAnim.active = true; moveAnim.t = moveOverflow;
     moveAnim.fx = state.player.x; moveAnim.fy = state.player.y;
     moveAnim.tx = nx; moveAnim.ty = ny;
     moveAnim.leg = 1 - moveAnim.leg;
@@ -12581,11 +12587,14 @@ function tick(ts) {
   for (const k in just) just[k] = false;
 
   // Render frame
+  hiResActors = [];
+  renderShakeX = 0;
+  renderShakeY = 0;
   ctx.save();
   if (shakeTimer > 0) {
-    const sx = Math.round((Math.random() * 2 - 1) * shakeMag);
-    const sy = Math.round((Math.random() * 2 - 1) * shakeMag);
-    ctx.translate(sx, sy);
+    renderShakeX = Math.round((Math.random() * 2 - 1) * shakeMag);
+    renderShakeY = Math.round((Math.random() * 2 - 1) * shakeMag);
+    ctx.translate(renderShakeX, renderShakeY);
   }
   if (scene === "title") drawTitle();
   else if (scene === "slotSelect") drawSlotSelect();
@@ -12608,9 +12617,18 @@ function tick(ts) {
   else if (scene === "ending") drawEnding();
   ctx.restore();
 
-  // Blit crisp 160x144 GBC world to 640x576 display canvas
+  // Blit crisp 160x144 GBC layer to 640x576 display canvas
   dctx.imageSmoothingEnabled = false;
   dctx.drawImage(gameBuf, 0, 0, DW, DH);
+
+  // Any non-map hi-res character cameos (e.g. Billy Doyle in Baccarat)
+  if (hiResActors.length > 0) {
+    dctx.save();
+    if (renderShakeX || renderShakeY) dctx.translate(renderShakeX * UI_SCALE, renderShakeY * UI_SCALE);
+    drawHiResActors();
+    dctx.restore();
+    hiResActors = [];
+  }
 
   // High-detail Stardew-style dialogue & ending portraits on display canvas
   if ((scene === "overworld" || scene === "cutscene") && dlgLines.length > 0) {
