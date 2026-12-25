@@ -11,7 +11,7 @@
   const CELL = 256;
   const COLS = 8;
   const ROWS = 4;
-  const ATLAS_URL = "/portraits.png";
+  const ATLAS_URL = "public/portraits.png";
 
   // Exact 0-based (col, row) atlas coordinates matching portraits.png
   const ATLAS_CELLS = {
