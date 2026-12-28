@@ -77,6 +77,17 @@ export default defineConfig(() => {
           if (fs.existsSync(distDir) && fs.existsSync(srcAssets)) {
             fs.cpSync(srcAssets, distAssets, {recursive: true, force: true});
           }
+          const pubSkiff = path.resolve(__dirname, 'public/skiff.html');
+          const distPubDir = path.resolve(distDir, 'public');
+          if (fs.existsSync(distDir) && fs.existsSync(pubSkiff)) {
+            fs.mkdirSync(distPubDir, {recursive: true});
+            fs.copyFileSync(pubSkiff, path.join(distPubDir, 'skiff.html'));
+          }
+          const pubMusic = path.resolve(__dirname, 'public/music');
+          if (fs.existsSync(distDir) && fs.existsSync(pubMusic)) {
+            fs.mkdirSync(distPubDir, {recursive: true});
+            fs.cpSync(pubMusic, path.join(distPubDir, 'music'), {recursive: true, force: true});
+          }
         },
       },
     ],
