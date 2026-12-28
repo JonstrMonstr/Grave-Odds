@@ -1126,7 +1126,6 @@ let globalTime = 0;
 let lastSaveAt = 0;
 let pendingPhone = null; // queued Vance phone call text
 let pendingCollector = null; // legacy in-memory queue (cleared on load)
-let pendingMorningQueue = null; // queued morning loan/event callbacks
 let activeCollectorDay = null; // currently playing collector visit cutscene (for B-skip)
 let activeCollectorFinish = null;
 let activeBillySceneDay = null; // currently playing Billy story scene (for B-skip after first viewing)
@@ -2608,11 +2607,6 @@ function getWeather() {
 }
 function isStormDay() { return getWeather() === "storm"; }
 function isSnowDay() { return getWeather() === "snow"; }
-function isFogMorning() {
-  if (getWeather() !== "fog") return false;
-  const modMin = ((state.minute % 1440) + 1440) % 1440;
-  return modMin < 14 * 60; // Dense in morning (<12:00 PM), fades out smoothly 12:00-2:00 PM
-}
 function getFogAlpha() {
   if (getWeather() !== "fog") return 0;
   const modMin = ((state.minute % 1440) + 1440) % 1440;
@@ -2810,10 +2804,6 @@ function syncMute() {
   }
 }
 
-function noteHz(n) {
-  if (n <= 0) return 0;
-  return 440 * Math.pow(2, (n - 69) / 12);
-}
 function tone(freq, dur, type, vol, slideTo, delay, dest) {
   if (!audioCtx || state.settings.muted || !freq) return;
   try {
@@ -3772,7 +3762,6 @@ function applyDayNightTint(isIndoor, isPenthouse) {
 }
 
 function isGrassLike(t) { return t === "." || t === "f" || t === "T" || t === "n" || t === "L" || t === "s" || t === "(" || t === ")" || t === "[" || t === "]" || t === "{" || t === "}" || t === ";" || t === ">" || t === "<"; }
-function isPathLike(t) { return t === "," || t === "p"; }
 function isWaterTile(t) { return t === "w"; }
 function drawShadowStrip(sx, sy, w, h, alpha) {
   ctx.fillStyle = "rgba(12,10,20," + (alpha || 0.28) + ")";
@@ -4398,19 +4387,9 @@ function drawTile(code, sx, sy, mapId, col, row) {
       }
       break;
     }
-    case "L": { // Symmetrical wrought-iron street lamp post with warm lantern panes
+    case "L": { // Street lamp ground tile & base shadow (cast-iron post + lantern Y-sorted with actors in drawMapScene)
       drawTile(".", sx, sy, mapId, c, r);
       drawShadowStrip(sx + 4, sy + 13, 8, 3, 0.28);
-      // Fluted cast-iron base & slim post
-      ctx.fillStyle = "#2c303a"; ctx.fillRect(sx + 5, sy + 13, 6, 2); ctx.fillRect(sx + 6, sy + 11, 4, 2);
-      ctx.fillStyle = "#363c48"; ctx.fillRect(sx + 7, sy + 5, 2, 8);
-      ctx.fillStyle = "#545c6c"; ctx.fillRect(sx + 7, sy + 5, 1, 6);
-      // Lantern head + warm glowing glass at dusk/night/rain
-      ctx.fillStyle = "#242830"; ctx.fillRect(sx + 4, sy + 1, 8, 5);
-      ctx.fillStyle = isLit ? "#ffe678" : "#c8d4dc";
-      ctx.fillRect(sx + 5, sy + 2, 6, 3);
-      if (isLit) { ctx.fillStyle = "#fff8d0"; ctx.fillRect(sx + 6, sy + 2, 4, 2); }
-      ctx.fillStyle = "#242830"; ctx.fillRect(sx + 5, sy, 6, 1); ctx.fillRect(sx + 7, sy + 1, 2, 4);
       break;
     }
     case "s": { // Wooden town signpost with crisp lettering lines
@@ -5831,24 +5810,6 @@ const FLOOR_DEALERS = {
   ]
 };
 
-function pickFloorDealer(floor) {
-  const pool = FLOOR_DEALERS[floor] || FLOOR_DEALERS[1];
-  const base = pool[Math.floor(Math.random() * pool.length)];
-  return {
-    id: base.id,
-    name: base.name,
-    portraitId: base.portraitId,
-    spriteId: base.spriteId,
-    kind: base.kind,
-    mapId: base.mapId,
-    expr: "neutral",
-    mood: "normal",
-    line: "Welcome to the table!",
-    speaker: "Dealer " + base.name,
-    reactTimer: 0
-  };
-}
-
 // Per-table 3x2 footprint, north dealer spot, and south walkable seat slots for persistent NPC regulars (center south seat always open for player!)
 const CASINO_TABLE_SEATS = {
   "casino1:3,4":  { map: "casino1", floor: 1, tx: 3,  ty: 4, tw: 3, th: 2, game: "blackjack",  dealerSlot: 0, dealerSpot: { x: 4,  y: 3, dir: "down" }, seats: [{ x: 3,  y: 6,  dir: "up" }, { x: 5,  y: 6,  dir: "up" }] },
@@ -6860,6 +6821,7 @@ function isBuildingOpen(mapId) {
   const hr = Math.floor((((state.minute % 1440) + 1440) % 1440) / 60);
   return hr >= b.open && hr < b.close;
 }
+let doorExitGuard = null; // Prevents accidental immediate re-entry right after exiting a building door
 function warpTo(mapId, x, y, dir) {
   const fromMap = state.player.map;
   if (fromMap === "town" && mapId === "home" && state.houseLost) {
@@ -6896,6 +6858,13 @@ function warpTo(mapId, x, y, dir) {
     state.player.x = x; state.player.y = y;
     if (dir) state.player.dir = dir;
     moveAnim.active = false;
+    // Guard against immediate re-entry right after exiting a building onto its town doorstep
+    if (fromMap !== "town" && mapId === "town") {
+      doorExitGuard = { map: mapId, x, y, blockDir: "up" };
+      if (swipeActiveDir === "up") setSwipeWalkDir(null);
+    } else {
+      doorExitGuard = null;
+    }
     if (mapId.startsWith("casino")) ensureFloorHasOrganicTableGuest(mapId);
     let walkedOutRefuse = false;
     let walkedOutPen = 12;
@@ -7363,10 +7332,6 @@ function hasItemBeenPawned(id) {
   if (state.pawned && state.pawned[id]) return true;
   if (state.pawnedEver && state.pawnedEver[id]) return true;
   return false;
-}
-function areAllRegularPawnItemsPawned() {
-  if (!state) return false;
-  return PAWN_ITEMS.filter(it => !it.isDeed).every(it => hasItemBeenPawned(it.id));
 }
 function getPawnBlockerItem(item) {
   if (!item) return null;
@@ -7861,18 +7826,6 @@ function getPortfolioValue() {
   }
   return Math.round(sum);
 }
-function getStockProfitLoss() {
-  if (!state || !state.stocks) return 0;
-  let val = 0, basis = 0;
-  for (const s of STOCK_DEFS) {
-    const sh = state.stocks.shares[s.id] || 0;
-    if (sh > 0) {
-      val += sh * (state.stocks.prices[s.id] || 0);
-      basis += state.stocks.costBasis[s.id] || 0;
-    }
-  }
-  return Math.round(val - basis);
-}
 function buyStockShares(id, qty) {
   if (!state.stocks) state.stocks = createDefaultStocks();
   if (state.stocks.bankrupt[id]) return { ok: false, reason: "BANKRUPT" };
@@ -8057,13 +8010,17 @@ function applyDailyReset(isBackground, msgs) {
   if (!state.weatherCounts) state.weatherCounts = { storm: 0, snow: 0, lightningStrike: 0 };
   state.weatherPrev = getWeather();
   let nextW = normalizeWeather(state.weatherTomorrow || "sunny");
-  if (!state.weatherTomorrowForced) {
+  const wasForced = !!state.weatherTomorrowForced;
+  if (!wasForced) {
     if (nextW === "storm" && (state.day <= 7 || (state.weatherCounts.storm || 0) >= 2 || state.weatherPrev === "storm")) nextW = "rain";
     if (nextW === "snow" && (state.day <= 7 || (state.weatherCounts.snow || 0) >= 1 || state.weatherPrev === "snow")) nextW = "fog";
   }
   state.weather = nextW;
-  if (state.weather === "storm") state.weatherCounts.storm = (state.weatherCounts.storm || 0) + 1;
-  if (state.weather === "snow") state.weatherCounts.snow = (state.weatherCounts.snow || 0) + 1;
+  // Only natural storm/snow days consume the per-run TS (max 2) and SN (max 1) counters; forced dev weather bypasses caps cleanly
+  if (!wasForced) {
+    if (state.weather === "storm") state.weatherCounts.storm = Math.min(2, (state.weatherCounts.storm || 0) + 1);
+    if (state.weather === "snow") state.weatherCounts.snow = Math.min(1, (state.weatherCounts.snow || 0) + 1);
+  }
   state.weatherTomorrowForced = false;
   state.weatherTomorrow = rollNextWeather(state.day + 1, state.weather, state.weatherCounts);
   applyPerfectDayHappiness(msgs);
@@ -10446,11 +10403,52 @@ function drawMapScene(mapId, camOverrideX, camOverrideY, hidePlayer) {
   if (!hidePlayer) {
     actors.push({ y: py, draw: () => drawCharacter(px - camX, py - camY, "player", state.player.dir, pFrame, 1, "PLAYER", mapId, null) });
   }
-  // Y-sorted Gas Station corner pillars at (19,17) & (25,17) + tall pump hoods at (21,17) & (23,17):
-  // Player walking under canopy behind pumps (r=16) passes cleanly BEHIND pillars & pump hoods; front apron (r=18) passes IN FRONT
+  // Y-sorted street lamps in town so players/NPCs pass cleanly BEHIND lamp posts (r < lr) and IN FRONT of bases (r > lr)
+  if (mapId === "town" && townLampTiles) {
+    const lampLit = duskOrNight || wet;
+    const lampFlk = (wth === "storm") ? (1 - powerFlickerDip * 0.65) : 1;
+    const lampGlassCol = lampLit ? (lampFlk < 0.6 ? "#b89c48" : "#ffe678") : "#c8d4dc";
+    const lampCoreCol = lampFlk < 0.6 ? "#d8c470" : "#fff8d0";
+    for (let li = 0; li < townLampTiles.length; li++) {
+      const lc = townLampTiles[li][0], lr = townLampTiles[li][1];
+      if (lc < c0 - 1 || lc > c1 + 1 || lr < r0 - 1 || lr > r1 + 1) continue;
+      actors.push({
+        y: lr * TILE + 0.5,
+        draw: () => hiResActors.push({
+          customDraw: (g) => {
+            const S = UI_SCALE;
+            const lx = (lc * TILE - camX) * S;
+            const ly = (lr * TILE - camY) * S;
+            // Fluted cast-iron base & slim post
+            g.fillStyle = "#2c303a";
+            g.fillRect(lx + 5 * S, ly + 13 * S, 6 * S, 2 * S);
+            g.fillRect(lx + 6 * S, ly + 11 * S, 4 * S, 2 * S);
+            g.fillStyle = "#363c48";
+            g.fillRect(lx + 7 * S, ly + 5 * S, 2 * S, 8 * S);
+            g.fillStyle = "#545c6c";
+            g.fillRect(lx + 7 * S, ly + 5 * S, S, 6 * S);
+            // Lantern head + warm glowing glass at dusk/night/rain
+            g.fillStyle = "#242830";
+            g.fillRect(lx + 4 * S, ly + S, 8 * S, 5 * S);
+            g.fillStyle = lampGlassCol;
+            g.fillRect(lx + 5 * S, ly + 2 * S, 6 * S, 3 * S);
+            if (lampLit) {
+              g.fillStyle = lampCoreCol;
+              g.fillRect(lx + 6 * S, ly + 2 * S, 4 * S, 2 * S);
+            }
+            g.fillStyle = "#242830";
+            g.fillRect(lx + 5 * S, ly, 6 * S, S);
+            g.fillRect(lx + 7 * S, ly + S, 2 * S, 4 * S);
+          }
+        })
+      });
+    }
+  }
+  // Y-sorted Gas Station corner pillars at (19,17) & (25,17) + tall pump hoods at (21,17) & (23,17) + canopy front fascia overhang:
+  // Player/NPC walking under canopy behind pumps (r=16) passes cleanly UNDER fascia & BEHIND pillars/pumps; front apron (r=18) passes IN FRONT
   if (mapId === "town" && r1 >= 14 && r0 <= 18 && c1 >= 18 && c0 <= 26) {
     actors.push({
-      y: 17 * TILE,
+      y: 17 * TILE + 0.5,
       draw: () => hiResActors.push({
         customDraw: (g) => {
           const S = UI_SCALE;
@@ -10469,6 +10467,21 @@ function drawMapScene(mapId, camOverrideX, camOverrideY, hidePlayer) {
             g.fillStyle = "#68707e"; g.fillRect(sx - 2 * S, sy + ph - 3 * S, 10 * S, 3 * S);
             g.fillStyle = "#c4c8d0"; g.fillRect(sx - 2 * S, sy + ph - 3 * S, 10 * S, S);
           }
+          // 1b. Canopy front fascia band (y=238..248, preserves snow cap at y=233..238) so actors & umbrellas at r=16 stay cleanly under the overhang
+          const canX = (19 * TILE - camX) * S;
+          const canW = 7 * TILE * S;
+          const fasY = (238 - camY) * S;
+          g.fillStyle = "#f4efe4"; g.fillRect(canX, fasY, canW, 8 * S);
+          g.fillStyle = "#d4cec4"; g.fillRect(canX, fasY, canW, S);
+          g.fillStyle = "#e6e0d4";
+          for (let fx = 8; fx < 7 * TILE - 2; fx += 8) g.fillRect(canX + fx * S, fasY + S, S, 7 * S);
+          g.fillStyle = "#b8b2a8"; g.fillRect(canX, fasY, S, 8 * S); g.fillRect(canX + canW - S, fasY, S, 8 * S);
+          const flX = (20 * TILE + 5 - camX) * S, flY = (240 - camY) * S;
+          g.fillStyle = "#d82828";
+          g.fillRect(flX, flY + 2 * S, 6 * S, 4 * S); g.fillRect(flX + S, flY + S, 4 * S, 2 * S); g.fillRect(flX + 2 * S, flY, 2 * S, 2 * S);
+          g.fillStyle = "#f8d850"; g.fillRect(flX + 2 * S, flY + 3 * S, 2 * S, 2 * S);
+          g.fillStyle = "#c82428"; g.fillRect(canX - S, (246 - camY) * S, canW + S, 2 * S);
+          g.fillStyle = "#ea4a44"; g.fillRect(canX - S, (246 - camY) * S, canW + S, S);
           // 2. Upper half of the 2 evenly spaced centered red fuel pumps at (21,17) & (23,17)
           for (let pci = 0; pci < GAS_PUMP_COLS.length; pci++) {
             const pc = GAS_PUMP_COLS[pci];
@@ -10572,12 +10585,9 @@ function drawMapScene(mapId, camOverrideX, camOverrideY, hidePlayer) {
     // Pre-baked street lamp glow sprites (subtly dim during storm power flicker — signs NEVER flicker!)
     const lampFlicker = (wth === "storm") ? (1 - powerFlickerDip * 0.65) : 1;
     const lampGlowA = clamp(glowFactor * lampFlicker, 0, 1);
-    const bulbCol = lampFlicker < 0.6 ? "#b89c48" : "#ffe878";
     for (let i = 0; i < townLampTiles.length; i++) {
       const lc = townLampTiles[i][0], lr = townLampTiles[i][1];
       if (lc < c0 - 2 || lc > c1 + 2 || lr < r0 - 2 || lr > r1 + 2) continue;
-      ctx.fillStyle = bulbCol;
-      ctx.fillRect(lc * TILE + 5 - camX, lr * TILE + 2 - camY, 6, 3);
       ctx.globalAlpha = lampGlowA;
       ctx.drawImage(GLOW_SPRITES.lamp, lc * TILE + 8 - 22 - camX, lr * TILE + 4 - 22 - camY);
       ctx.globalAlpha = 1;
@@ -10795,6 +10805,22 @@ function drawOverworldHUD() {
   ctx.fillRect(0, 13, W, 1);
   drawText("D" + (state.day < 10 ? "0" : "") + state.day, 3, 4, "#f8d858");
   drawText(fmtTime(state.minute), 21, 4, "#d8e0f0");
+  // Crisp pixel snowflake HUD icon persists throughout the entire Snow day (disappears only when weather changes)
+  if (isSnowDay()) {
+    const sx = 53, sy = 3;
+    ctx.fillStyle = "#78d0ff";
+    ctx.fillRect(sx + 3, sy, 1, 7);
+    ctx.fillRect(sx, sy + 3, 7, 1);
+    ctx.fillRect(sx + 1, sy + 1, 1, 1);
+    ctx.fillRect(sx + 5, sy + 1, 1, 1);
+    ctx.fillRect(sx + 1, sy + 5, 1, 1);
+    ctx.fillRect(sx + 5, sy + 5, 1, 1);
+    ctx.fillStyle = "#f0fbff";
+    ctx.fillRect(sx + 3, sy + 2, 1, 3);
+    ctx.fillRect(sx + 2, sy + 3, 3, 1);
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(sx + 3, sy + 3, 1, 1);
+  }
   const cashCol = state.cash < 0 ? "#f85050" : "#80f0a0";
   drawText(fmtCompact(displayCash), 96, 4, cashCol, "right");
   // Energy bar + small label
@@ -13763,14 +13789,6 @@ function ctAnnounce(text, dur, sticky) {
 function ctClearAnnounce() {
   if (!cg) return;
   cg.announce = null;
-}
-
-function ctSetDialogue(speaker, line) {
-  if (!cg) return;
-  if (!line) { cg.announce = null; return; }
-  const isDealerPrefix = !speaker || /^Dealer\b/i.test(String(speaker));
-  const txt = isDealerPrefix ? String(line) : (speaker + ": " + line);
-  ctAnnounce(txt, 2.0, false);
 }
 
 function ctGetDialogueText() {
@@ -18221,10 +18239,6 @@ function tpUpdate(dt) {
   }
 }
 
-function drawTinyHoldemCard(card, x, y, faceDown, highlight) {
-  drawTableCard(card, x, y, faceDown, highlight, 1);
-}
-
 function tpShortGuestTag(seat, d, isWin) {
   if (seat.folded) return { txt: "FOLD", bg: "#f8d0d0", col: "#982028" };
   if (d.showdownDone) {
@@ -19642,12 +19656,6 @@ function rollMorningEvent(skipBody) {
   return null;
 }
 
-function triggerMorningEvent(afterCb) {
-  const ev = rollMorningEvent();
-  if (ev) ev.run(afterCb || (() => {}));
-  else if (afterCb) afterCb();
-}
-
 function isHouseholdDoorEvent(ev) {
   if (!ev || ev.trigger !== "doorstep" || state.familyLeft) return false;
   return ev.npc === "elena" || ev.npc === "toby" || ev.npc === "family";
@@ -20513,10 +20521,15 @@ function updateOverworld(dt) {
       const approachingDoor = state.player.y === 7 && (state.player.x === 4 || state.player.x === 5) && moveAnim.fy < 7;
       if ((atDoor || approachingDoor) && checkHomeDoorIntercept()) return;
     }
-    // Check step warp
+    // Check step warp (require deliberate entry direction: north into town doors, south onto indoor exit mats)
     const key = state.player.x + "," + state.player.y;
     const w = MAPS[state.player.map].warps[key];
-    if (w) { warpTo(w.map, w.x, w.y, w.dir); return; }
+    if (w) {
+      const movedNorth = moveAnim.ty < moveAnim.fy;
+      const movedSouth = moveAnim.ty > moveAnim.fy;
+      const dirOk = (state.player.map === "town") ? movedNorth : (w.dir === "down" ? movedSouth : true);
+      if (dirOk) { warpTo(w.map, w.x, w.y, w.dir); return; }
+    }
     // Count steps in town for queued TOWN events (10-30 steps)
     if (state.player.map === "town" && state.queuedEvent && state.queuedEvent.trigger === "town") {
       state.queuedEvent.stepsDone = (state.queuedEvent.stepsDone || 0) + 1;
@@ -20561,17 +20574,24 @@ function updateOverworld(dt) {
   // Interact with A button
   if (just.a) { interact(); return; }
 
+  // Clear post-exit door guard as soon as player leaves the doorstep tile or releases the entry direction
+  if (doorExitGuard) {
+    if (state.player.map !== doorExitGuard.map || state.player.x !== doorExitGuard.x || state.player.y !== doorExitGuard.y || !held[doorExitGuard.blockDir]) {
+      doorExitGuard = null;
+    }
+  }
+
   // Movement input (instant turn or smooth continuous pixel step; slower outdoors in Thunderstorm)
   const dir = getActiveDir();
   if (dir) {
     state.player.dir = dir;
     let nx = state.player.x + (dir === "right" ? 1 : dir === "left" ? -1 : 0);
     let ny = state.player.y + (dir === "down" ? 1 : dir === "up" ? -1 : 0);
-    // Allow stepping directly onto door mats/warps (or pressing outward from a warp tile to leave)
+    // Allow stepping directly onto door mats/warps only in their deliberate entry direction
     const m = MAPS[state.player.map];
     if (nx < 0 || ny < 0 || nx >= m.w || ny >= m.h) {
       const curWarp = m.warps && m.warps[state.player.x + "," + state.player.y];
-      if (curWarp && ny >= m.h) {
+      if (curWarp && ny >= m.h && dir === "down") {
         if (state.player.map === "home" && checkHomeDoorIntercept()) return;
         warpTo(curWarp.map, curWarp.x, curWarp.y, curWarp.dir);
         return;
@@ -20579,7 +20599,16 @@ function updateOverworld(dt) {
       sfx("bump"); return;
     }
     const wk = nx + "," + ny;
-    if (!m.warps[wk] && isBlocked(state.player.map, nx, ny, false)) {
+    const targetWarp = m.warps && m.warps[wk];
+    if (targetWarp) {
+      // Town building doors (including house front door) only enter on deliberate north step, never horizontal/south or immediate post-exit
+      if (state.player.map === "town") {
+        if (dir !== "up") return;
+        if (doorExitGuard && doorExitGuard.map === "town" && state.player.x === doorExitGuard.x && state.player.y === doorExitGuard.y && dir === doorExitGuard.blockDir) return;
+      } else if (targetWarp.dir === "down" && dir !== "down") {
+        return;
+      }
+    } else if (isBlocked(state.player.map, nx, ny, false)) {
       if (just[dir]) sfx("bump");
       return;
     }
