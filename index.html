@@ -1526,6 +1526,12 @@ function saveGame() {
   } catch (e) { return false; }
 }
 
+function saveActiveGameIfPlaying() {
+  if (!isValidSlot(activeSlot)) return false;
+  if (scene === "title" || scene === "slotSelect") return false;
+  return saveGame();
+}
+
 function deleteSlot(slotNum) {
   if (!isValidSlot(slotNum)) return false;
   try { localStorage.removeItem(slotKey(slotNum)); } catch (e) {}
@@ -2215,6 +2221,12 @@ function endStageTouch(e) {
         }
         return;
       }
+      if (scene === "title") {
+        if (pt.inside && typeof handleTitlePointerHit === "function") {
+          handleTitlePointerHit(pt.gx, pt.gy);
+        }
+        return;
+      }
       if (scene !== "workShift") {
         pulseBtn("a");
       }
@@ -2290,6 +2302,17 @@ canvas.addEventListener("pointerdown", (e) => {
     const gx = ((e.clientX - r.left) / r.width) * W;
     const gy = ((e.clientY - r.top) / r.height) * H;
     if (plinkoHandlePointer(gx, gy)) return;
+  }
+  if (scene === "title") {
+    if (e.button === 0 && typeof handleTitlePointerHit === "function") {
+      const r = canvas.getBoundingClientRect();
+      if (r.width > 0 && r.height > 0) {
+        const gx = ((e.clientX - r.left) / r.width) * W;
+        const gy = ((e.clientY - r.top) / r.height) * H;
+        handleTitlePointerHit(gx, gy);
+      }
+    }
+    return;
   }
   if (e.button === 0 && (scene === "overworld" || scene === "cutscene") && dlgActive() && !choiceActive()) {
     dlgPointerHold = true;
@@ -2469,7 +2492,16 @@ let activeMusicVoice = null;
 const musicVoices = [];
 const musicBufferCache = Object.create(null); // key -> { buffer, loopStart, loopEnd }
 const musicInFlight = Object.create(null);    // key -> Promise
+let musicInFlightCount = 0;
 const musicFailedAt = Object.create(null);    // key -> timestamp ms
+const TOWN_PRELOAD_DOORS = [
+  { key: "house",  x: 4,  y: 13 },
+  { key: "casino", x: 15, y: 3 },
+  { key: "pawn",   x: 3,  y: 3 },
+  { key: "loan",   x: 7,  y: 3 },
+  { key: "diner",  x: 26, y: 3 },
+  { key: "gas",    x: 27, y: 16 }
+];
 let musicHasStartedOnce = false;              // only start at 0:00 on first music start ever
 let musicMasterProgress = 0;                  // normalized [0, 1) position across all variants of the song
 let musicClockRunning = false;
@@ -2950,10 +2982,14 @@ function loadMusicBuffer(key) {
       return null;
     })
     .finally(() => {
-      delete musicInFlight[key];
+      if (musicInFlight[key]) {
+        delete musicInFlight[key];
+        musicInFlightCount = Math.max(0, musicInFlightCount - 1);
+      }
     });
 
   musicInFlight[key] = p;
+  musicInFlightCount++;
   return p;
 }
 
@@ -3018,28 +3054,22 @@ function getLikelyNextMusicKey(currentKey) {
   }
   const map = (state && state.player && state.player.map) ? state.player.map : "home";
   if (map !== "town") return getOverworldWeatherTrack();
-  // In town: preload only the single nearest building's track
+  // In town: preload only the single nearest uncached building's track (preferring casino if nearby doors are already cached)
   const px = (state && state.player) ? state.player.x : 15;
   const py = (state && state.player) ? state.player.y : 7;
-  const doors = [
-    { key: "house",  x: 4,  y: 13 },
-    { key: "casino", x: 15, y: 3 },
-    { key: "pawn",   x: 3,  y: 3 },
-    { key: "loan",   x: 7,  y: 3 },
-    { key: "diner",  x: 26, y: 3 },
-    { key: "gas",    x: 27, y: 16 }
-  ];
-  let bestKey = "casino";
+  let bestKey = null;
   let bestDist = Infinity;
-  for (let i = 0; i < doors.length; i++) {
-    const d = doors[i];
+  for (let i = 0; i < TOWN_PRELOAD_DOORS.length; i++) {
+    const d = TOWN_PRELOAD_DOORS[i];
+    if (d.key === currentKey || musicBufferCache[d.key]) continue;
     const dist = Math.abs(px - d.x) + Math.abs(py - d.y);
     if (dist < bestDist) {
       bestDist = dist;
       bestKey = d.key;
     }
   }
-  return bestKey === currentKey ? null : bestKey;
+  if (!bestKey && !musicBufferCache.casino && currentKey !== "casino") return "casino";
+  return bestKey;
 }
 
 function schedulePreloadNext(currentKey) {
@@ -3051,10 +3081,10 @@ function schedulePreloadNext(currentKey) {
   musicPreloadTimer = setTimeout(() => {
     musicPreloadTimer = null;
     if (!audioUnlocked || !audioCtx || musicTabHidden || musicSkiffPaused || state.settings.muted) return;
-    if (Object.keys(musicInFlight).length > 0) return;
+    if (musicInFlightCount > 0) return;
     if (musicBufferCache[nextKey]) return;
     loadMusicBuffer(nextKey);
-  }, 900);
+  }, 700);
 }
 
 function getVoiceProgress(voice) {
@@ -3320,6 +3350,8 @@ function resumeMusicAfterSkiff() {
 function handleMusicVisibilityChange() {
   if (document.hidden) {
     musicTabHidden = true;
+    lastTs = 0;
+    saveActiveGameIfPlaying();
     if (musicPreloadTimer) { clearTimeout(musicPreloadTimer); musicPreloadTimer = null; }
     pauseMusicVoices(0.04);
     if (ambGain) ambGain.gain.value = 0;
@@ -3328,6 +3360,7 @@ function handleMusicVisibilityChange() {
     }
   } else {
     musicTabHidden = false;
+    lastTs = 0;
     if (audioUnlocked && audioCtx) {
       audioCtx.resume().then(() => {
         if (!musicTabHidden && !musicSkiffPaused && !state.settings.muted) {
@@ -3340,8 +3373,13 @@ function handleMusicVisibilityChange() {
 document.addEventListener("visibilitychange", handleMusicVisibilityChange);
 window.addEventListener("pagehide", () => {
   musicTabHidden = true;
+  lastTs = 0;
+  saveActiveGameIfPlaying();
   pauseMusicVoices(0.03);
   if (audioCtx && audioCtx.state === "running") audioCtx.suspend().catch(() => {});
+});
+window.addEventListener("beforeunload", () => {
+  saveActiveGameIfPlaying();
 });
 // Global first-tap/key unlock so title screen music starts cleanly on any user gesture
 ["pointerdown", "touchstart", "keydown"].forEach((evtName) => {
@@ -3395,33 +3433,24 @@ function updateBgm(dt) {
     return;
   }
   syncMusicEngine(false);
-  // While walking outdoors in town, lazily preload only the single nearby building door if approaching within 6 tiles
+  // While walking outdoors in town, lazily preload only the single nearby uncached building door (zero per-frame allocations)
   if (
     audioUnlocked && audioCtx && !musicTabHidden && !musicSkiffPaused && !state.settings.muted &&
     scene === "overworld" && state.player.map === "town" &&
-    activeMusicVoice && Object.keys(musicInFlight).length === 0
+    activeMusicVoice && musicInFlightCount === 0
   ) {
     musicTownPreloadAccum += dt;
-    if (musicTownPreloadAccum >= 1.2) {
+    if (musicTownPreloadAccum >= 1.0) {
       musicTownPreloadAccum = 0;
       const px = state.player.x, py = state.player.y;
-      const doors = [
-        { key: "house",  x: 4,  y: 13 },
-        { key: "casino", x: 15, y: 3 },
-        { key: "pawn",   x: 3,  y: 3 },
-        { key: "loan",   x: 7,  y: 3 },
-        { key: "diner",  x: 26, y: 3 },
-        { key: "gas",    x: 27, y: 16 }
-      ];
-      let nearestKey = null, nearestDist = 7;
-      for (let i = 0; i < doors.length; i++) {
-        const d = doors[i];
+      let nearestKey = null, nearestDist = 9;
+      for (let i = 0; i < TOWN_PRELOAD_DOORS.length; i++) {
+        const d = TOWN_PRELOAD_DOORS[i];
+        if (musicBufferCache[d.key] || musicInFlight[d.key]) continue;
         const dist = Math.abs(px - d.x) + Math.abs(py - d.y);
         if (dist < nearestDist) { nearestDist = dist; nearestKey = d.key; }
       }
-      if (nearestKey && !musicBufferCache[nearestKey] && !musicInFlight[nearestKey]) {
-        loadMusicBuffer(nearestKey);
-      }
+      if (nearestKey) loadMusicBuffer(nearestKey);
     }
   }
   const inCasino = state.player.map.startsWith("casino") && scene !== "title" && scene !== "slotSelect" && scene !== "ending";
@@ -9873,12 +9902,12 @@ function ensureTownPuddleCache(wth, meltPuddles) {
   return townPuddleCanvas;
 }
 
-// Pre-computed static interior metadata (window tiles, slot cabinet blink coords, casino candle spots)
+// Pre-computed static interior metadata (window tiles, slot cabinet blink coords, casino candle/plinko/roulette spots)
 const interiorMetaCache = {};
 function getInteriorMeta(mapId) {
   if (interiorMetaCache[mapId]) return interiorMetaCache[mapId];
   const m = MAPS[mapId];
-  const winTiles = [], slotLamps = [], candleSpots = [];
+  const winTiles = [], slotLamps = [], candleSpots = [], plinkoTiles = [], rouletteTiles = [];
   if (m) {
     for (let r = 0; r < m.h; r++) {
       const rowStr = m.grid[r];
@@ -9889,8 +9918,12 @@ function getInteriorMeta(mapId) {
           const faceLeft = (c >= Math.floor(m.w / 2)) || (getTileAt(mapId, c + 1, r) !== "X" && getTileAt(mapId, c - 1, r) === "X");
           slotLamps.push([c * TILE + (faceLeft ? 3 : 1), r * TILE, r + c]);
         }
+        if (m.floor && ch === "3") {
+          plinkoTiles.push([c, r]);
+        }
         if (m.floor && ch === "8") {
           candleSpots.push({ wx: c * TILE + 17, wy: r * TILE, kind: "table" });
+          if (r >= 1 && getTileAt(mapId, c, r - 1) === "X") rouletteTiles.push([c, r]);
         }
       }
     }
@@ -9908,7 +9941,7 @@ function getInteriorMeta(mapId) {
       }
     }
   }
-  const meta = { winTiles, slotLamps, candleSpots };
+  const meta = { winTiles, slotLamps, candleSpots, plinkoTiles, rouletteTiles };
   interiorMetaCache[mapId] = meta;
   return meta;
 }
@@ -10288,58 +10321,78 @@ function drawMapScene(mapId, camOverrideX, camOverrideY, hidePlayer) {
         }
       });
     }
-    // Dynamic overworld floor dealer behind Roulette ("8") when active (guest/player at south stool or playing roulette) & north tile is open
-    for (let r = Math.max(1, r0 - 1); r <= Math.min(m.h - 1, r1 + 1); r++) {
-      for (let c = Math.max(0, c0 - 1); c <= Math.min(m.w - 1, c1 + 1); c++) {
-        const tileCh = m.grid[r][c];
-        if (tileCh === "3") {
-          // Y-sorted upright Plinko board cabinet (actors north pass behind; actors south stand in front on stool/mat)
-          const px0 = Math.round(c * TILE - camX);
-          const py0 = Math.round(r * TILE - camY);
+    // Pre-computed Plinko boards & active Roulette dealers (ZERO per-frame grid scans or Set allocations)
+    const imeta = getInteriorMeta(mapId);
+    for (let pi = 0; pi < imeta.plinkoTiles.length; pi++) {
+      const c = imeta.plinkoTiles[pi][0], r = imeta.plinkoTiles[pi][1];
+      if (c < c0 - 1 || c > c1 + 1 || r < r0 - 1 || r > r1 + 1) continue;
+      const px0 = Math.round(c * TILE - camX);
+      const py0 = Math.round(r * TILE - camY);
+      actors.push({
+        y: r * TILE,
+        draw: () => hiResActors.push({
+          customDraw: (g) => drawCasinoPlinkoCabinetHiRes(g, px0, py0, steady)
+        })
+      });
+    }
+    for (let ri = 0; ri < imeta.rouletteTiles.length; ri++) {
+      const c = imeta.rouletteTiles[ri][0], r = imeta.rouletteTiles[ri][1];
+      if (c < c0 - 1 || c > c1 + 1 || r < r0 - 1 || r > r1 + 1) continue;
+      const playerAtRoul = (scene === "casinoGame" && cg && cg.type === "roulette") ||
+        (state && state.player.map === mapId && state.player.x === c && state.player.y === r + 1 && state.player.dir === "up");
+      let guestAtRoul = false;
+      if (!playerAtRoul) {
+        for (let ni = 0; ni < NPCS.length; ni++) {
+          const n = NPCS[ni];
+          if (n.map === mapId && n.x === c && n.y === r + 1 && n.dir === "up" && npcVisible(n)) { guestAtRoul = true; break; }
+        }
+      }
+      if (playerAtRoul || guestAtRoul) {
+        const dPool = FLOOR_DEALERS[m.floor] || FLOOR_DEALERS[1];
+        let deskCashierName = null;
+        for (let ni = 0; ni < NPCS.length; ni++) {
+          if (NPCS[ni].map === mapId && NPCS[ni].kind === "cashier") { deskCashierName = NPCS[ni].name; break; }
+        }
+        let rWorker = null;
+        for (let wi = 0; wi < dPool.length; wi++) {
+          const cand = dPool[wi];
+          if (cand.name === deskCashierName) continue;
+          let used = false;
+          for (let di = 0; di < activeDealers.length; di++) {
+            if (activeDealers[di].worker && activeDealers[di].worker.name === cand.name) { used = true; break; }
+          }
+          if (!used) { rWorker = cand; break; }
+        }
+        if (!rWorker) rWorker = dPool[0];
+        if (rWorker) {
+          const dx = c * TILE, dy = (r - 1) * TILE;
+          const railX = c * TILE - 5, railY = r * TILE - 2;
           actors.push({
-            y: r * TILE,
-            draw: () => hiResActors.push({
-              customDraw: (g) => drawCasinoPlinkoCabinetHiRes(g, px0, py0, steady)
-            })
-          });
-        } else if (tileCh === "8" && getTileAt(mapId, c, r - 1) === "X") {
-          const playerAtRoul = (scene === "casinoGame" && cg && cg.type === "roulette") ||
-            (state && state.player.map === mapId && state.player.x === c && state.player.y === r + 1 && state.player.dir === "up");
-          const guestAtRoul = NPCS.some(n => n.map === mapId && npcVisible(n) && n.x === c && n.y === r + 1 && n.dir === "up");
-          if (playerAtRoul || guestAtRoul) {
-            const dPool = FLOOR_DEALERS[m.floor] || FLOOR_DEALERS[1];
-            const usedNames = new Set(activeDealers.map(ad => ad.worker && ad.worker.name));
-            const deskCashier = NPCS.find(n => n.map === mapId && n.kind === "cashier");
-            if (deskCashier) usedNames.add(deskCashier.name);
-            const rWorker = dPool.find(w => !usedNames.has(w.name)) || dPool[0];
-            if (rWorker) {
-              const dx = c * TILE, dy = (r - 1) * TILE;
-              const railX = c * TILE - 5, railY = r * TILE - 2;
-              actors.push({
-                y: dy,
-                draw: () => {
-                  drawCharacter(dx - camX, dy + 2 - camY, rWorker.kind, "down", 0, m.floor, rWorker.name, mapId, (g) => {
-                    const S = UI_SCALE;
-                    g.fillStyle = "#2c160c"; g.fillRect((railX + 3 - camX) * S, (railY - camY) * S, 21 * S, 2 * S);
-                    g.fillStyle = "#7a4420"; g.fillRect((railX + 3 - camX) * S, (railY + 1 - camY) * S, 21 * S, 2 * S);
-                    g.fillStyle = "#a86634"; g.fillRect((railX + 4 - camX) * S, (railY + 1 - camY) * S, 19 * S, S);
-                    g.fillStyle = "#1c100a"; g.fillRect((railX + 12 - camX) * S, (railY + 1 - camY) * S, 8 * S, 2 * S);
-                    g.fillStyle = "#d83838"; g.fillRect((railX + 13 - camX) * S, (railY + 1 - camY) * S, 2 * S, S);
-                    g.fillStyle = "#3878d8"; g.fillRect((railX + 15 - camX) * S, (railY + 1 - camY) * S, 2 * S, S);
-                    g.fillStyle = "#f0c848"; g.fillRect((railX + 17 - camX) * S, (railY + 1 - camY) * S, 2 * S, S);
-                  });
-                }
+            y: dy,
+            draw: () => {
+              drawCharacter(dx - camX, dy + 2 - camY, rWorker.kind, "down", 0, m.floor, rWorker.name, mapId, (g) => {
+                const S = UI_SCALE;
+                g.fillStyle = "#2c160c"; g.fillRect((railX + 3 - camX) * S, (railY - camY) * S, 21 * S, 2 * S);
+                g.fillStyle = "#7a4420"; g.fillRect((railX + 3 - camX) * S, (railY + 1 - camY) * S, 21 * S, 2 * S);
+                g.fillStyle = "#a86634"; g.fillRect((railX + 4 - camX) * S, (railY + 1 - camY) * S, 19 * S, S);
+                g.fillStyle = "#1c100a"; g.fillRect((railX + 12 - camX) * S, (railY + 1 - camY) * S, 8 * S, 2 * S);
+                g.fillStyle = "#d83838"; g.fillRect((railX + 13 - camX) * S, (railY + 1 - camY) * S, 2 * S, S);
+                g.fillStyle = "#3878d8"; g.fillRect((railX + 15 - camX) * S, (railY + 1 - camY) * S, 2 * S, S);
+                g.fillStyle = "#f0c848"; g.fillRect((railX + 17 - camX) * S, (railY + 1 - camY) * S, 2 * S, S);
               });
             }
-          }
+          });
         }
       }
     }
   }
-  for (const n of NPCS) {
-    if (n.map === mapId && npcVisible(n)) {
-      const nx = n.drawX !== undefined ? n.drawX : n.x * TILE;
-      const ny = n.drawY !== undefined ? n.drawY : n.y * TILE;
+  for (let ni = 0; ni < NPCS.length; ni++) {
+    const n = NPCS[ni];
+    if (n.map !== mapId) continue;
+    const nx = n.drawX !== undefined ? n.drawX : n.x * TILE;
+    const ny = n.drawY !== undefined ? n.drawY : n.y * TILE;
+    if (nx < camX - 24 || nx > camX + W + 24 || ny < camY - 24 || ny > camY + H + 24) continue;
+    if (npcVisible(n)) {
       actors.push({ y: ny, draw: () => {
         if (n.id === "cash1" && mapId === "casino1") {
           const cx = 2 * TILE - camX, cy = 1 * TILE - camY;
@@ -10811,6 +10864,42 @@ function updateTitle() {
   }
 }
 
+function getTitleMenuLayout(items) {
+  let maxChars = 0;
+  for (let i = 0; i < items.length; i++) {
+    if (items[i].label.length > maxChars) maxChars = items[i].label.length;
+  }
+  const maxTextW = maxChars * 5 - 1;
+  const cursorGap = 6; // 4px cursor + 2px gap before text
+  const padX = 5;      // even horizontal padding inside border
+  const boxW = maxTextW + (cursorGap + padX) * 2;
+  const boxX = Math.round((W - boxW) / 2);
+  const rowH = 10;
+  const boxH = (items.length - 1) * rowH + 6 + 12; // 6px top + 6px bottom incl. 2px border
+  const boxY = 74;
+  const centerX = Math.round(boxX + boxW / 2);
+  return { boxX, boxY, boxW, boxH, rowH, centerX, cursorGap };
+}
+
+function handleTitlePointerHit(gx, gy) {
+  if (scene !== "title" || fadeDir !== 0) return false;
+  const items = getTitleItems();
+  normalizeTitleCursor(items);
+  const L = getTitleMenuLayout(items);
+  if (gx < L.boxX + 2 || gx > L.boxX + L.boxW - 2) return false;
+  for (let i = 0; i < items.length; i++) {
+    const rowTop = L.boxY + 4 + i * L.rowH;
+    const rowBot = rowTop + L.rowH;
+    if (gy >= rowTop && gy < rowBot) {
+      if (!items[i].enabled) return false;
+      titleCursor = i;
+      pulseBtn("a");
+      return true;
+    }
+  }
+  return false;
+}
+
 function drawTitle() {
   // Live panning twilight town overlooking Grave Odds Casino
   const pan = Math.sin(globalTime * 0.25) * 60 + 256;
@@ -10842,30 +10931,18 @@ function drawTitle() {
   // Menu box snugly fitted & centered around the 4 options
   const items = getTitleItems();
   normalizeTitleCursor(items);
-  let maxChars = 0;
-  for (let i = 0; i < items.length; i++) {
-    if (items[i].label.length > maxChars) maxChars = items[i].label.length;
-  }
-  const maxTextW = maxChars * 5 - 1;
-  const cursorGap = 6; // 4px cursor + 2px gap before text
-  const padX = 5;      // even horizontal padding inside border
-  const boxW = maxTextW + (cursorGap + padX) * 2;
-  const boxX = Math.round((W - boxW) / 2);
-  const rowH = 10;
-  const boxH = (items.length - 1) * rowH + 6 + 12; // 6px top + 6px bottom incl. 2px border
-  const boxY = 74;
-  drawBox(boxX, boxY, boxW, boxH);
-  const centerX = Math.round(boxX + boxW / 2);
+  const L = getTitleMenuLayout(items);
+  drawBox(L.boxX, L.boxY, L.boxW, L.boxH);
   for (let i = 0; i < items.length; i++) {
     const it = items[i];
-    const ry = boxY + 6 + i * rowH;
+    const ry = L.boxY + 6 + i * L.rowH;
     const labelW = it.label.length * 5 - 1;
-    const labelLeft = centerX - Math.floor(labelW / 2);
-    if (titleCursor === i) drawText("\u25B6", labelLeft - cursorGap, ry, "#141418");
-    drawText(it.label, centerX, ry, it.enabled ? "#141418" : "#969aa8", "center");
+    const labelLeft = L.centerX - Math.floor(labelW / 2);
+    if (titleCursor === i) drawText("\u25B6", labelLeft - L.cursorGap, ry, "#141418");
+    drawText(it.label, L.centerX, ry, it.enabled ? "#141418" : "#969aa8", "center");
     if (it.id === "patch" && hasUnseenPatchNotes()) {
       const col = getEffectiveReduceFlash() ? "#ffe868" : (Math.floor(globalTime * 4) % 2 === 0 ? "#ffe868" : "#ff8060");
-      drawTextShadow("NEW!", boxX + boxW + 3, ry, col, "#281018");
+      drawTextShadow("NEW!", L.boxX + L.boxW + 3, ry, col, "#281018");
     }
   }
   if (Math.floor(globalTime * 2) % 2 === 0) {
@@ -20518,10 +20595,14 @@ function updateOverworld(dt) {
 let lastTs = 0;
 function tick(ts) {
   requestAnimationFrame(tick);
+  if (document.hidden) {
+    lastTs = 0;
+    return;
+  }
   if (!lastTs) lastTs = ts;
   const rawDt = (ts - lastTs) / 1000;
   lastTs = ts;
-  const dt = Math.min(rawDt, 0.05);
+  const dt = Math.min(Math.max(0, rawDt), 0.05);
   globalTime += dt;
 
   // Hold timers (reuse constant DIRS_4 — zero per-frame array allocation)
