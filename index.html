@@ -628,6 +628,15 @@ const DAY_END_MINUTE = START_MINUTE + 1440; // 7:00 AM next day (24h cycle)
 // ============================================================================
 const PATCH_NOTES = [
   {
+    version: "1.8",
+    title: "MORRIS MYSTERY CASES",
+    notes: [
+      "Morris now opens Mystery Cases at the Pawn Shop across 4 tiers: Dusty, Sealed, Vault, and Grave.",
+      "Grey & Blue drops auto-sell for scrap. Purple, Red, and Gold trinkets can be kept, sold, pawned, or equipped for passive buffs.",
+      "Browse your trinket collection and swap your equipped buff anytime in START -> ITEMS."
+    ]
+  },
+  {
     version: "1.7",
     title: "THE SOUNDTRACK",
     notes: [
@@ -1079,6 +1088,9 @@ function createDefaultState() {
     pawnedEver: {},
     pawnTotalCount: 0,
     pawnCommentPending: null,
+    trinkets: {},
+    equippedTrinket: null,
+    adminForcedCaseRarity: null,
     houseLost: false,
     sharkLoan: null,
     dinerFamilyMealDay: -99,
@@ -1298,6 +1310,7 @@ function getMaxEnergy() {
   else if (state.happiness >= 75) max += 10;
   else if (state.happiness < 30) max -= 20;
   if (state.energyCapPenaltyDays > 0) max -= 10;
+  if (typeof getTrinketBuffValue === "function") max += getTrinketBuffValue("energy");
   return Math.max(30, max);
 }
 function getFamilyRefusePenalty() { return skillLvl("homebody") ? 6 : 12; }
@@ -1308,6 +1321,7 @@ function getLuckShift() {
   if (state.activeEffects && state.activeEffects.luckToday) l += state.activeEffects.luckToday;
   if (state.billy && state.billy.luckyChip) l += 0.01;
   if (state.equipment && state.equipment.lanternCharm) l += 0.01;
+  if (typeof getTrinketBuffValue === "function") l += getTrinketBuffValue("luck");
   if (state.activeEffects && state.activeEffects.coffinKeychainMinutes > 0 && l > 0) l *= 2;
   return Math.max(-0.005, Math.min(0.06, l));
 }
@@ -1318,7 +1332,9 @@ function fmtPctShort(v) {
 }
 function getMembershipPrice(fl) {
   const base = FLOORS[fl].price;
-  return Math.round(base * (skillLvl("comp") ? 0.8 : 1));
+  if (base <= 0) return 0;
+  const disc = (typeof getTrinketBuffValue === "function") ? getTrinketBuffValue("discount") : 0;
+  return Math.max(1, Math.round(base * (skillLvl("comp") ? 0.8 : 1) * (1 - disc)));
 }
 function getBetLimits(fl) {
   const f = FLOORS[fl];
@@ -1508,7 +1524,7 @@ function saveGame() {
       if (!state.billy.roamPos || typeof state.billy.roamPos !== "object") state.billy.roamPos = {};
       for (let i = 0; i < NPCS.length; i++) {
         const n = NPCS[i];
-        if (n.kind === "billy") {
+        if (n.kind === "billy" && !n.adminSpawned) {
           state.billy.roamPos[n.map] = { x: n.x, y: n.y, dir: n.dir };
         }
       }
@@ -1662,6 +1678,36 @@ function loadGame(slotNum) {
       state.pawnCommentPending = "truck keys";
     }
     state.houseLost = !!d.houseLost;
+    // Restore Mystery Case trinket collection & equipped trinket; safely migrate any legacy pawnedTrinkets back to inventory
+    const rawTr = (d.trinkets && typeof d.trinkets === "object") ? d.trinkets : {};
+    state.trinkets = {};
+    for (const tid in rawTr) {
+      const cnt = Math.floor(Number(rawTr[tid]) || 0);
+      if (cnt > 0 && typeof getMysteryItem === "function" && getMysteryItem(tid) && getMysteryItem(tid).keepable) {
+        state.trinkets[tid] = cnt;
+      }
+    }
+    if (Array.isArray(d.pawnedTrinkets) && d.pawnedTrinkets.length > 0) {
+      for (let i = 0; i < d.pawnedTrinkets.length; i++) {
+        const pt = d.pawnedTrinkets[i];
+        const defIt = pt && typeof getMysteryItem === "function" ? getMysteryItem(pt.itemId) : null;
+        if (defIt && defIt.keepable) {
+          state.trinkets[defIt.id] = (state.trinkets[defIt.id] || 0) + 1;
+        } else if (pt && typeof pt.val === "number" && pt.val > 0) {
+          state.cash += Math.floor(pt.val);
+        }
+      }
+    }
+    delete state.pawnedTrinkets;
+    state.equippedTrinket = (typeof d.equippedTrinket === "string" && (state.trinkets[d.equippedTrinket] || 0) > 0)
+      ? d.equippedTrinket : null;
+    const validForcedRar = ["grey", "blue", "purple", "red", "gold"];
+    state.adminForcedCaseRarity = (typeof d.adminForcedCaseRarity === "string" && validForcedRar.includes(d.adminForcedCaseRarity))
+      ? d.adminForcedCaseRarity : null;
+    if (typeof NPCS !== "undefined" && Array.isArray(NPCS)) {
+      const admB = NPCS.find(n => n.adminSpawned);
+      if (admB) { admB.active = false; admB.map = ""; }
+    }
     state.sharkLoan = (d.sharkLoan && typeof d.sharkLoan === "object" && d.sharkLoan.balance > 0) ? Object.assign({}, d.sharkLoan) : null;
     state.dinerFamilyMealDay = typeof d.dinerFamilyMealDay === "number" ? d.dinerFamilyMealDay : -99;
     state.dinerFullMinutes = (typeof d.dinerFullMinutes === "number" && d.dinerFullMinutes > 0) ? d.dinerFullMinutes : 0;
@@ -2234,6 +2280,24 @@ function endStageTouch(e) {
         }
         return;
       }
+      if (scene === "mysteryCases") {
+        if (pt.inside && typeof mysteryCasesHandlePointer === "function") {
+          mysteryCasesHandlePointer(pt.gx, pt.gy);
+        }
+        return;
+      }
+      if (scene === "inventory") {
+        if (pt.inside && typeof inventoryHandlePointer === "function") {
+          inventoryHandlePointer(pt.gx, pt.gy);
+        }
+        return;
+      }
+      if (scene === "adminWeather") {
+        if (pt.inside && typeof adminWeatherHandlePointer === "function") {
+          adminWeatherHandlePointer(pt.gx, pt.gy);
+        }
+        return;
+      }
       if (scene !== "workShift") {
         pulseBtn("a");
       }
@@ -2314,6 +2378,27 @@ canvas.addEventListener("pointerdown", (e) => {
     if (e.button === 0 && typeof handleTitlePointerHit === "function") {
       const pt = canvasPointFromClient(e.clientX, e.clientY);
       if (pt.inside) handleTitlePointerHit(pt.gx, pt.gy);
+    }
+    return;
+  }
+  if (scene === "mysteryCases") {
+    if (e.button === 0 && typeof mysteryCasesHandlePointer === "function") {
+      const pt = canvasPointFromClient(e.clientX, e.clientY);
+      if (pt.inside) mysteryCasesHandlePointer(pt.gx, pt.gy);
+    }
+    return;
+  }
+  if (scene === "inventory") {
+    if (e.button === 0 && typeof inventoryHandlePointer === "function") {
+      const pt = canvasPointFromClient(e.clientX, e.clientY);
+      if (pt.inside) inventoryHandlePointer(pt.gx, pt.gy);
+    }
+    return;
+  }
+  if (scene === "adminWeather") {
+    if (e.button === 0 && typeof adminWeatherHandlePointer === "function") {
+      const pt = canvasPointFromClient(e.clientX, e.clientY);
+      if (pt.inside) adminWeatherHandlePointer(pt.gx, pt.gy);
     }
     return;
   }
@@ -5812,7 +5897,9 @@ const NPCS = [
   { id: "billy3", map: "casino3", x: 7, y: 4, dir: "down", kind: "billy", name: "BILLY", floor: 3, wander: true, billyRoam: true, homeBounds: [2, 2, 13, 10], timer: 3.0,
     spots: [{x:7,y:3,dir:"down"},{x:8,y:5,dir:"right"},{x:6,y:7,dir:"left"},{x:8,y:9,dir:"right"},{x:13,y:6,dir:"left"},{x:7,y:10,dir:"up"}] },
   { id: "billy4", map: "casino4", x: 7, y: 4, dir: "down", kind: "billy", name: "BILLY", floor: 4, wander: true, billyRoam: true, homeBounds: [2, 2, 13, 10], timer: 3.0,
-    spots: [{x:7,y:3,dir:"down"},{x:8,y:5,dir:"right"},{x:6,y:7,dir:"left"},{x:8,y:9,dir:"right"},{x:13,y:6,dir:"left"},{x:7,y:10,dir:"up"}] }
+    spots: [{x:7,y:3,dir:"down"},{x:8,y:5,dir:"right"},{x:6,y:7,dir:"left"},{x:8,y:9,dir:"right"},{x:13,y:6,dir:"left"},{x:7,y:10,dir:"up"}] },
+  // ADMIN-TEST-ONLY: Dev-spawnable Billy for any location
+  { id: "billy_admin", map: "", x: 0, y: 0, dir: "down", kind: "billy", name: "BILLY", floor: 0, wander: false, adminSpawned: true, active: false }
 ];
 
 // Named casino workers assigned to each floor (dealer/cashier staff; no generic dealer)
@@ -6115,7 +6202,12 @@ let cutsceneVance = null;
 
 function npcVisible(n) {
   if ((n.id === "elena" || n.id === "toby") && state.familyLeft) return false;
-  if (n.kind === "billy") return n.floor === getHighestUnlockedFloor();
+  if (n.adminSpawned) return !!(n.active && state && state.player && n.map === state.player.map);
+  if (n.kind === "billy") {
+    const admB = NPCS.find(x => x.adminSpawned && x.active && x.map === n.map);
+    if (admB) return false;
+    return n.floor === getHighestUnlockedFloor();
+  }
   // Thunderstorm keeps half the casino regulars at home (Billy is always present!)
   if (n.casinoPatron && isStormDay() && (n.id === "pat1b" || n.id === "pat2b" || n.id === "pat3b" || n.id === "pat4b")) return false;
   return true;
@@ -7482,10 +7574,11 @@ function getPawnBuybackPrice(item) {
 function openPawnShop(skipGreeting) {
   const showMenu = () => {
     askChoice("PAWN SHOP", [
-      { label: "PAWN ITEMS", cb: () => openPawnSellMenu() },
-      { label: "BUY BACK",   cb: () => openPawnBuybackMenu() },
-      { label: "TALK",       cb: () => say(getNpcLines({ id: "morris" })) },
-      { label: "LEAVE",      cb: () => {} }
+      { label: "PAWN",          cb: () => openPawnSellMenu() },
+      { label: "BUY BACK",      cb: () => openPawnBuybackMenu() },
+      { label: "SELL TRINKETS", cb: () => openTrinketSellMenu(0) },
+      { label: "MYSTERY CASES", cb: () => openMysteryCases() },
+      { label: "LEAVE",         cb: () => {} }
     ], () => {});
   };
   if (skipGreeting) { showMenu(); return; }
@@ -7496,6 +7589,54 @@ function openPawnShop(skipGreeting) {
     return;
   }
   say({ s: "MORRIS", t: "Welcome in. Bring something worth my time?" }, showMenu);
+}
+function openTrinketSellMenu(pageIdx) {
+  const list = getOwnedTrinketsSorted();
+  if (list.length === 0) {
+    say({ s: "MORRIS", t: "No trinkets on you right now." }, () => openPawnShop(true));
+    return;
+  }
+  const perPage = 5;
+  const page = Math.max(0, Math.min(Math.floor((list.length - 1) / perPage), pageIdx || 0));
+  const slice = list.slice(page * perPage, page * perPage + perPage);
+  const opts = slice.map(entry => {
+    const it = entry.item;
+    const eqTag = state.equippedTrinket === it.id ? "* " : "";
+    const qtyTag = entry.count > 1 ? ("x" + entry.count + " ") : "";
+    const shortN = it.short || it.name.slice(0, 12);
+    return {
+      label: eqTag + shortN + " " + qtyTag + fmtCompact(it.val),
+      cb: () => {
+        const willUnequip = state.equippedTrinket === it.id && entry.count <= 1;
+        const eqNote = willUnequip ? " (will unequip)" : "";
+        const info = "Sell " + it.name + " permanently for " + fmtMoney(it.val) + "?" + eqNote;
+        say({ s: "MORRIS", t: info }, () => {
+          askChoice("SELL " + shortN + "?", [
+            { label: "NO, KEEP IT", cb: () => openTrinketSellMenu(page) },
+            { label: "YES " + fmtCompact(it.val), cb: () => {
+              if (!removeTrinketFromCollection(it.id, false)) {
+                sfx("bump");
+                openPawnShop(true);
+                return;
+              }
+              state.cash += it.val;
+              if (state.cash > state.stats.peakCash) state.stats.peakCash = state.cash;
+              sfx("cash");
+              saveGame();
+              say({
+                s: "MORRIS",
+                t: "Sold. " + fmtMoney(it.val) + " cash for the " + it.name + "."
+              }, () => openPawnShop(true));
+            }}
+          ], () => openTrinketSellMenu(page));
+        });
+      }
+    };
+  });
+  if ((page + 1) * perPage < list.length) opts.push({ label: "MORE TRINKETS...", cb: () => openTrinketSellMenu(page + 1) });
+  else if (page > 0) opts.push({ label: "PREV TRINKETS...", cb: () => openTrinketSellMenu(page - 1) });
+  opts.push({ label: "BACK", cb: () => openPawnShop(true) });
+  askChoice("SELL TRINKET?", opts, () => openPawnShop(true));
 }
 function openPawnSellMenu(pageIdx) {
   if (!state.pawned) state.pawned = {};
@@ -7552,16 +7693,22 @@ function openPawnSellMenu(pageIdx) {
 }
 function openPawnBuybackMenu(pageIdx) {
   if (!state.pawned) state.pawned = {};
-  const active = PAWN_ITEMS.filter(it => state.pawned[it.id] && state.pawned[it.id].status === "pawned");
-  if (active.length === 0) {
+  const entries = [];
+  for (const it of PAWN_ITEMS) {
+    if (state.pawned[it.id] && state.pawned[it.id].status === "pawned") {
+      entries.push({ kind: "house", item: it, rec: state.pawned[it.id] });
+    }
+  }
+  if (entries.length === 0) {
     say({ s: "MORRIS", t: "You don't have anything on the shelf right now." });
     return;
   }
   const perPage = 5;
-  const page = Math.max(0, Math.min(Math.floor((active.length - 1) / perPage), pageIdx || 0));
-  const slice = active.slice(page * perPage, page * perPage + perPage);
-  const opts = slice.map(it => {
-    const rec = state.pawned[it.id];
+  const page = Math.max(0, Math.min(Math.floor((entries.length - 1) / perPage), pageIdx || 0));
+  const slice = entries.slice(page * perPage, page * perPage + perPage);
+  const opts = slice.map(ent => {
+    const it = ent.item;
+    const rec = ent.rec;
     const price = (typeof rec.buyback === "number" && rec.buyback > 0) ? rec.buyback : Math.round((rec.val || it.val) * 1.5);
     const daysLeft = Math.max(0, PAWN_RECLAIM_DAYS - (state.day - rec.dayPawned));
     const menuName = it.short || it.name;
@@ -7576,7 +7723,6 @@ function openPawnBuybackMenu(pageIdx) {
         }
         state.cash -= price;
         delete state.pawned[it.id];
-        // Note: state.pawnedEver intentionally NOT cleared — buying back never re-locks later items!
         if (!state.familyLeft) {
           const restore = Math.round((rec.happyDrop || it.happyDrop) * 0.6);
           state.happiness = clamp(state.happiness + restore, 0, 100);
@@ -7592,25 +7738,26 @@ function openPawnBuybackMenu(pageIdx) {
       }
     };
   });
-  if ((page + 1) * perPage < active.length) opts.push({ label: "MORE ITEMS...", cb: () => openPawnBuybackMenu(page + 1) });
+  if ((page + 1) * perPage < entries.length) opts.push({ label: "MORE ITEMS...", cb: () => openPawnBuybackMenu(page + 1) });
   else if (page > 0) opts.push({ label: "PREV ITEMS...", cb: () => openPawnBuybackMenu(page - 1) });
   opts.push({ label: "BACK", cb: () => openPawnShop(true) });
   askChoice("BUY BACK", opts, () => openPawnShop(true));
 }
 function expireOldPawnedItems(msgs) {
-  if (!state.pawned) return;
-  for (const it of PAWN_ITEMS) {
-    const rec = state.pawned[it.id];
-    if (rec && rec.status === "pawned" && (state.day - rec.dayPawned) >= PAWN_RECLAIM_DAYS) {
-      rec.status = "lost";
-      if (it.isDeed) {
-        state.houseLost = true;
-        state.familyLeft = true;
-        state.familyRequest = null;
-        state.pawnCommentPending = null;
-        msgs.push("House deed expired! The bank padlocked your door. Your family is gone.");
-      } else {
-        msgs.push("Pawn expired: " + (it.displayName || it.name) + " is gone forever.");
+  if (state.pawned) {
+    for (const it of PAWN_ITEMS) {
+      const rec = state.pawned[it.id];
+      if (rec && rec.status === "pawned" && (state.day - rec.dayPawned) >= PAWN_RECLAIM_DAYS) {
+        rec.status = "lost";
+        if (it.isDeed) {
+          state.houseLost = true;
+          state.familyLeft = true;
+          state.familyRequest = null;
+          state.pawnCommentPending = null;
+          msgs.push("House deed expired! The bank padlocked your door. Your family is gone.");
+        } else {
+          msgs.push("Pawn expired: " + (it.displayName || it.name) + " is gone forever.");
+        }
       }
     }
   }
@@ -7695,7 +7842,8 @@ const DINER_SPECIALS = [
   "ROAST CHICKEN"
 ];
 function getDinerPrice(base) {
-  return Math.round(base * (1 + Math.max(0, state.day - 1) * 0.025));
+  const disc = (typeof getTrinketBuffValue === "function") ? getTrinketBuffValue("discount") : 0;
+  return Math.max(1, Math.round(base * (1 + Math.max(0, state.day - 1) * 0.025) * (1 - disc)));
 }
 function advanceClockMinutes(mins) {
   if (!(mins > 0)) return;
@@ -8031,7 +8179,7 @@ function applyDailyReset(isBackground, msgs) {
       state.patienceHalf = 1 - state.patienceHalf;
       decay = state.patienceHalf ? 1 : 2;
     }
-    const bonus = skillLvl("warmth") ? 5 : 0;
+    const bonus = (skillLvl("warmth") ? 5 : 0) + (typeof getTrinketBuffValue === "function" ? getTrinketBuffValue("happiness") : 0);
     state.happiness = clamp(state.happiness - decay + bonus, 0, 100);
     if (isBackground && state.happiness <= 0) {
       state.familyLeft = true;
@@ -8178,10 +8326,13 @@ function advanceToNextDay(passedOut) {
 // Record Casino / Scratcher game outcome
 function recordGameResult(bet, totalPayout, isWinBonusEligible, excludedBonusPay) {
   let payout = Math.round(totalPayout);
-  if (isWinBonusEligible && payout > 0 && state.player.map === "casino4") {
+  if (isWinBonusEligible && payout > 0) {
     const excl = Math.max(0, Math.min(payout, Math.round(excludedBonusPay || 0)));
     const elig = payout - excl;
-    if (elig > 0) payout = excl + Math.round(elig * (1 + getPenthouseBonus()));
+    let bonusMult = 0;
+    if (state.player.map === "casino4") bonusMult += getPenthouseBonus();
+    if (payout > bet && typeof getTrinketBuffValue === "function") bonusMult += getTrinketBuffValue("payout");
+    if (elig > 0 && bonusMult > 0) payout = excl + Math.round(elig * (1 + bonusMult));
   }
   state.cash += payout;
   const net = payout - bet;
@@ -11971,22 +12122,28 @@ function drawTvWeather() {
   }
 }
 
-// === ADMIN-TEST-ONLY START (TEMP WEATHER TEST MENU — REMOVE BEFORE GIT PUSH) ===
-let adminWeatherCursor = 0;
+// === ADMIN-TEST-ONLY START (DEV MENU — START Left x3) ===
+let adminWeatherTab = 0; // 0: WTH, 1: STAT, 2: DEV, 3: WARP
+let adminWeatherCursor = 1; // 0 = top tab bar, 1..N = rows on active tab
+let adminWeatherScroll = 0;
 let adminWeatherReturn = "overworld";
 let adminWeatherFlash = "";
 let adminWeatherFlashTimer = 0;
 let adminSecretLefts = 0;
+let adminModal = null; // null | "customCash" | "clear1" | "clear2"
+let adminModalCursor = 0;
 
-function openAdminWeather(retScene) {
-  if (!state) return;
-  adminWeatherReturn = retScene || (scene === "startMenu" ? "startMenu" : "overworld");
-  adminWeatherCursor = 0;
-  adminWeatherFlash = "";
-  adminWeatherFlashTimer = 0;
-  sfx("select");
-  scene = "adminWeather";
-}
+// Adjustable picker values for STAT & DEV tabs
+let adminCashIdx = 0;      // 0:+1K, 1:+10K, 2:+100K, 3:+1M, 4:CUSTOM, 5:MAX
+let adminCustomCash = 50000;
+let adminCustomStepIdx = 2; // steps: 100, 1K, 10K, 100K, 1M, 10M
+let adminDayPick = 1;
+let adminHourPick = 7;
+let adminEnergyPick = -1;  // -1: FULL, 0: EMPTY, >0: exact value
+let adminHappyPick = -1;   // -1: FULL(100), 0: EMPTY(0), >0: exact value
+let adminFloorPick = 0;    // 0:ALL, 1:2F, 2:3F, 3:4F, 4:LOCK 2-4
+
+const ADMIN_TABS = ["WTH", "STAT", "DEV", "WARP"];
 const ADMIN_WEATHER_NAMES = {
   sunny: "SUNNY",
   rain: "RAIN",
@@ -11995,6 +12152,59 @@ const ADMIN_WEATHER_NAMES = {
   storm: "THUNDERSTORM",
   snow: "SNOW"
 };
+const ADMIN_CASH_PRESETS = [
+  { id: "1k",     label: "+$1K",   amt: 1000 },
+  { id: "10k",    label: "+$10K",  amt: 10000 },
+  { id: "100k",   label: "+$100K", amt: 100000 },
+  { id: "1m",     label: "+$1M",   amt: 1000000 },
+  { id: "custom", label: "CUSTOM", amt: 0 },
+  { id: "max",    label: "MAX",    amt: 999999999 }
+];
+const ADMIN_CUSTOM_STEPS = [100, 1000, 10000, 100000, 1000000, 10000000];
+const ADMIN_CASE_RARITIES = [null, "grey", "blue", "purple", "red", "gold"];
+const ADMIN_FLOOR_MODES = [
+  { id: "all",  label: "ALL (1-4)" },
+  { id: "f2",   label: "UNLOCK 2F" },
+  { id: "f3",   label: "UNLOCK 3F" },
+  { id: "f4",   label: "UNLOCK 4F" },
+  { id: "lock", label: "LOCK 2-4F" }
+];
+const ADMIN_WARP_DESTS = [
+  { id: "town",    label: "TOWN",          map: "town",    x: 15, y: 8,  dir: "down" },
+  { id: "home",    label: "HOUSE",         map: "home",    x: 6,  y: 8,  dir: "up" },
+  { id: "casino1", label: "CASINO 1F",     map: "casino1", x: 7,  y: 11, dir: "up" },
+  { id: "casino2", label: "CASINO 2F",     map: "casino2", x: 7,  y: 2,  dir: "down" },
+  { id: "casino3", label: "CASINO 3F",     map: "casino3", x: 7,  y: 2,  dir: "down" },
+  { id: "casino4", label: "CASINO 4F",     map: "casino4", x: 7,  y: 2,  dir: "down" },
+  { id: "pawn",    label: "PAWN SHOP",     map: "pawn",    x: 4,  y: 7,  dir: "up" },
+  { id: "loans",   label: "LOAN OFFICE",   map: "loans",   x: 4,  y: 7,  dir: "up" },
+  { id: "diner",   label: "DINER",         map: "diner",   x: 6,  y: 8,  dir: "up" },
+  { id: "gas",     label: "GAS STATION",   map: "gas",     x: 6,  y: 7,  dir: "up" }
+];
+
+function adminFlash(msg, dur) {
+  adminWeatherFlash = msg;
+  adminWeatherFlashTimer = dur || 1.8;
+}
+
+function openAdminWeather(retScene) {
+  if (!state) return;
+  adminWeatherReturn = retScene || (scene === "startMenu" ? "startMenu" : "overworld");
+  adminWeatherTab = 0;
+  adminWeatherCursor = 1;
+  adminWeatherScroll = 0;
+  adminModal = null;
+  adminModalCursor = 0;
+  adminDayPick = clamp(Math.floor(state.day || 1), 1, MAX_DAYS);
+  adminHourPick = Math.floor((((state.minute || START_MINUTE) % 1440) + 1440) % 1440 / 60);
+  adminEnergyPick = -1;
+  adminHappyPick = -1;
+  adminWeatherFlash = "";
+  adminWeatherFlashTimer = 0;
+  sfx("select");
+  scene = "adminWeather";
+}
+
 function setAdminTodayWeather(w) {
   const nw = normalizeWeather(w);
   state.weather = nw;
@@ -12008,125 +12218,755 @@ function setAdminTodayWeather(w) {
   if (nw !== "snow") ensureSafeOffWaterTile();
   saveGame();
 }
+
 function setAdminTomorrowWeather(w) {
   state.weatherTomorrow = normalizeWeather(w);
   state.weatherTomorrowForced = true;
   saveGame();
 }
-function updateAdminWeather(dt) {
-  if (adminWeatherFlashTimer > 0) adminWeatherFlashTimer = Math.max(0, adminWeatherFlashTimer - dt);
-  const rowCount = 7;
-  if (just.up) { adminWeatherCursor = (adminWeatherCursor - 1 + rowCount) % rowCount; sfx("cursor"); }
-  if (just.down) { adminWeatherCursor = (adminWeatherCursor + 1) % rowCount; sfx("cursor"); }
-  if (just.b || just.start) { sfx("back"); scene = adminWeatherReturn || "overworld"; return; }
 
-  const dir = just.right ? 1 : (just.left ? -1 : 0);
-  if (adminWeatherCursor === 0 && (dir !== 0 || just.a)) {
-    const step = dir !== 0 ? dir : 1;
-    const idx = WEATHER_TYPES.indexOf(getWeather());
-    const next = WEATHER_TYPES[(idx + step + WEATHER_TYPES.length) % WEATHER_TYPES.length];
-    setAdminTodayWeather(next);
-    adminWeatherFlash = "TODAY: " + ADMIN_WEATHER_NAMES[next];
-    adminWeatherFlashTimer = 1.6;
-    sfx("cursor");
-    return;
+function adminGiveCash(amt, setAbsolute) {
+  const cap = 999999999;
+  if (setAbsolute) {
+    state.cash = clamp(Math.floor(amt), 0, cap);
+  } else {
+    state.cash = clamp(Math.floor(state.cash + amt), 0, cap);
   }
-  if (adminWeatherCursor === 1 && (dir !== 0 || just.a)) {
-    const step = dir !== 0 ? dir : 1;
+  if (state.cash > state.stats.peakCash) state.stats.peakCash = state.cash;
+  displayCash = state.cash;
+  saveGame();
+  sfx("cash");
+}
+
+function adminSetDay(dayNum) {
+  const d = clamp(Math.floor(dayNum), 1, MAX_DAYS);
+  state.day = d;
+  state.pendingDawnRollovers = 0;
+  if (state.stats) state.stats.daysSurvived = Math.max(state.stats.daysSurvived || 1, d);
+  saveGame();
+  sfx("select");
+}
+
+function adminSetHour(hour24) {
+  const h = ((Math.floor(hour24) % 24) + 24) % 24;
+  // Day cycle spans START_MINUTE (7:00 AM = 420) to DAY_END_MINUTE (7:00 AM next day = 1860)
+  state.minute = (h < 7 ? h + 24 : h) * 60;
+  state.pendingDawnRollovers = 0;
+  saveGame();
+  sfx("select");
+}
+
+function adminSetEnergy(val) {
+  const mx = getMaxEnergy();
+  const target = val === -1 ? mx : clamp(Math.floor(val), 0, mx);
+  state.energy = target;
+  if (target > 25) state.tiredWarned = false;
+  saveGame();
+  sfx("select");
+}
+
+function adminSetHappiness(val) {
+  const target = val === -1 ? 100 : clamp(Math.floor(val), 0, 100);
+  state.happiness = target;
+  if (state.stats) state.stats.finalHappiness = Math.round(target);
+  saveGame();
+  sfx("select");
+}
+
+function adminUnlockFloors(modeId) {
+  if (!state.memberships) state.memberships = { 2: false, 3: false, 4: false };
+  if (modeId === "all") {
+    state.memberships[2] = true;
+    state.memberships[3] = true;
+    state.memberships[4] = true;
+  } else if (modeId === "f2") {
+    state.memberships[2] = true;
+  } else if (modeId === "f3") {
+    state.memberships[3] = true;
+  } else if (modeId === "f4") {
+    state.memberships[4] = true;
+  } else if (modeId === "lock") {
+    state.memberships[2] = false;
+    state.memberships[3] = false;
+    state.memberships[4] = false;
+  }
+  saveGame();
+  sfx("select");
+}
+
+function adminSetForcedCaseRarity(rar) {
+  state.adminForcedCaseRarity = (rar && MYSTERY_RARITIES && MYSTERY_RARITIES[rar]) ? rar : null;
+  saveGame();
+  sfx("cursor");
+}
+
+function adminTeleportTo(dest) {
+  if (!dest || !MAPS[dest.map]) return false;
+  const mp = MAPS[dest.map];
+  let tx = clamp(dest.x, 1, mp.w - 2);
+  let ty = clamp(dest.y, 1, mp.h - 2);
+  // Avoid overlapping any visible NPC or solid tile on destination map
+  if (isBlocked(dest.map, tx, ty, false)) {
+    const offsets = [[0, -1], [0, 1], [-1, 0], [1, 0], [-1, -1], [1, -1], [-1, 1], [1, 1]];
+    for (let i = 0; i < offsets.length; i++) {
+      const nx = tx + offsets[i][0], ny = ty + offsets[i][1];
+      if (nx < 1 || ny < 1 || nx >= mp.w - 1 || ny >= mp.h - 1) continue;
+      if (mp.warps && mp.warps[nx + "," + ny]) continue;
+      if (!isBlocked(dest.map, nx, ny, false)) { tx = nx; ty = ny; break; }
+    }
+  }
+  state.player.map = dest.map;
+  state.player.x = tx;
+  state.player.y = ty;
+  state.player.dir = dest.dir || "down";
+  moveAnim.active = false;
+  moveAnim.t = 0;
+  dlgQueue = [];
+  dlgLines = [];
+  dlgDoneCb = null;
+  choiceState = null;
+  // Safe exit guard if standing one tile above an interior door
+  const southKey = tx + "," + (ty + 1);
+  if (mp.warps && mp.warps[southKey]) {
+    doorExitGuard = { map: dest.map, x: tx, y: ty, blockDir: "down", graceLeft: 0.30, sawRelease: !held.down };
+    if (swipeActiveDir === "down") setSwipeWalkDir(null);
+  } else {
+    doorExitGuard = null;
+  }
+  if (dest.map.startsWith("casino")) ensureFloorHasOrganicTableGuest(dest.map);
+  if (dest.map === "town" && !isSnowDay()) ensureSafeOffWaterTile();
+  saveGame();
+  sfx("door");
+  scene = "overworld";
+  return true;
+}
+
+function adminSpawnBillyHere() {
+  if (!state || !state.player || !MAPS[state.player.map]) return false;
+  const mapId = state.player.map;
+  const mp = MAPS[mapId];
+  const px = state.player.x, py = state.player.y;
+  const dirVec = { up: [0, -1], down: [0, 1], left: [-1, 0], right: [1, 0] };
+  const f = dirVec[state.player.dir] || [0, -1];
+  const candidates = [
+    [px + f[0], py + f[1]],
+    [px, py - 1], [px, py + 1], [px - 1, py], [px + 1, py],
+    [px - 1, py - 1], [px + 1, py - 1], [px - 1, py + 1], [px + 1, py + 1],
+    [px, py - 2], [px, py + 2], [px - 2, py], [px + 2, py]
+  ];
+  // Prefer moving existing visible Billy on his casino floor rather than duplicating
+  const naturalBilly = NPCS.find(n => n.kind === "billy" && !n.adminSpawned && n.map === mapId && n.floor === getHighestUnlockedFloor());
+  const admBilly = NPCS.find(n => n.adminSpawned);
+  const targetNpc = naturalBilly || admBilly;
+  if (!targetNpc) return false;
+
+  let sx = -1, sy = -1;
+  for (let i = 0; i < candidates.length; i++) {
+    const cx = candidates[i][0], cy = candidates[i][1];
+    if (cx < 1 || cy < 1 || cx >= mp.w - 1 || cy >= mp.h - 1) continue;
+    if (cx === px && cy === py) continue;
+    if (mp.warps && mp.warps[cx + "," + cy]) continue;
+    if (isBlocked(mapId, cx, cy, true)) continue;
+    if (isNpcAt(mapId, cx, cy, targetNpc.id)) continue;
+    sx = cx; sy = cy;
+    break;
+  }
+  if (sx === -1) return false;
+
+  // Face Billy toward the player
+  let bDir = "down";
+  if (Math.abs(px - sx) >= Math.abs(py - sy)) bDir = px < sx ? "left" : "right";
+  else bDir = py < sy ? "up" : "down";
+
+  if (naturalBilly) {
+    if (admBilly) { admBilly.active = false; admBilly.map = ""; }
+    naturalBilly.x = sx;
+    naturalBilly.y = sy;
+    naturalBilly.dir = bDir;
+    naturalBilly.target = null;
+    naturalBilly.walk = null;
+    naturalBilly.timer = 6.0;
+    if (state.billy) {
+      if (!state.billy.roamPos) state.billy.roamPos = {};
+      state.billy.roamPos[mapId] = { x: sx, y: sy, dir: bDir };
+    }
+  } else {
+    admBilly.map = mapId;
+    admBilly.x = sx;
+    admBilly.y = sy;
+    admBilly.dir = bDir;
+    admBilly.active = true;
+  }
+  saveGame();
+  sfx("select");
+  scene = "overworld";
+  return true;
+}
+
+function adminClearCurrentSlot() {
+  const slotToClear = activeSlot;
+  if (!isValidSlot(slotToClear)) return false;
+  deleteSlot(slotToClear);
+  // Reset live session cleanly without touching any other save slots
+  if (typeof NPCS !== "undefined" && Array.isArray(NPCS)) {
+    const admB = NPCS.find(n => n.adminSpawned);
+    if (admB) { admB.active = false; admB.map = ""; }
+  }
+  state = createDefaultState();
+  displayCash = state.cash;
+  moveAnim.active = false;
+  moveAnim.t = 0;
+  dlgQueue = [];
+  dlgLines = [];
+  dlgDoneCb = null;
+  choiceState = null;
+  adminModal = null;
+  adminWeatherFlash = "";
+  adminWeatherFlashTimer = 0;
+  sfx("back");
+  scene = "title";
+  return true;
+}
+
+function fmtAdminHour(h) {
+  const hr = ((h % 24) + 24) % 24;
+  const ap = hr >= 12 ? "PM" : "AM";
+  const h12 = hr % 12 === 0 ? 12 : hr % 12;
+  return h12 + ":00 " + ap;
+}
+
+function getAdminTabRows(tab) {
+  if (tab === 0) {
+    const curW = getWeather();
+    const tmrwW = normalizeWeather(state.weatherTomorrow || "sunny");
+    const curMeta = WEATHER_META[curW] || WEATHER_META.sunny;
+    const tmrwMeta = WEATHER_META[tmrwW] || WEATHER_META.sunny;
+    return [
+      { id: "w_today",   label: "TODAY:<" + ADMIN_WEATHER_NAMES[curW] + ">" + (state.weatherForcedToday ? "*" : ""), col: curMeta.tvCol, adj: true },
+      { id: "w_tmrw",    label: "TMRW: <" + ADMIN_WEATHER_NAMES[tmrwW] + ">" + (state.weatherTomorrowForced ? "*" : ""), col: tmrwMeta.tvCol, adj: true },
+      { id: "w_storm",   label: "THUNDERSTORM (TODAY)", col: "#d098ff" },
+      { id: "w_snow",    label: "SNOW (TODAY)", col: "#98e0ff" },
+      { id: "w_strike",  label: "STRIKE LIGHTNING", col: "#ffe868" },
+      { id: "w_clear",   label: "CLEAR WEATHER/CAPS", col: "#78e898" },
+      { id: "close",     label: "CLOSE", col: "#d8dce8" }
+    ];
+  }
+  if (tab === 1) {
+    const cashPreset = ADMIN_CASH_PRESETS[adminCashIdx] || ADMIN_CASH_PRESETS[0];
+    const eLabel = adminEnergyPick === -1 ? "FULL" : (adminEnergyPick === 0 ? "EMPTY(0)" : String(adminEnergyPick));
+    const hLabel = adminHappyPick === -1 ? "FULL(100)" : (adminHappyPick === 0 ? "EMPTY(0)" : String(adminHappyPick));
+    return [
+      { id: "s_cash",   label: "CASH: <" + cashPreset.label + ">", col: "#78f098", adj: true },
+      { id: "s_day",    label: "DAY:  <D" + adminDayPick + " / " + MAX_DAYS + ">", col: "#98d8ff", adj: true },
+      { id: "s_time",   label: "TIME: <" + fmtAdminHour(adminHourPick) + ">", col: "#ffe080", adj: true },
+      { id: "s_energy", label: "ENERGY:<" + eLabel + ">", col: "#f8b868", adj: true },
+      { id: "s_happy",  label: "HAPPY: <" + hLabel + ">", col: "#f0a0d8", adj: true },
+      { id: "close",    label: "CLOSE", col: "#d8dce8" }
+    ];
+  }
+  if (tab === 2) {
+    const flMode = ADMIN_FLOOR_MODES[adminFloorPick] || ADMIN_FLOOR_MODES[0];
+    const forcedR = state.adminForcedCaseRarity;
+    const rarLabel = forcedR ? forcedR.toUpperCase() : "OFF";
+    const rarCol = forcedR && MYSTERY_RARITIES[forcedR] ? MYSTERY_RARITIES[forcedR].hi : "#b8c0d8";
+    return [
+      { id: "d_floors", label: "FLOORS:<" + flMode.label + ">", col: "#ffd868", adj: true },
+      { id: "d_case",   label: "CASE:  <" + rarLabel + ">", col: rarCol, adj: true },
+      { id: "d_billy",  label: "SPAWN BILLY HERE", col: "#98e8ff" },
+      { id: "d_clear",  label: "CLEAR SLOT #" + activeSlot + " (2x)", col: "#ff7878" },
+      { id: "close",    label: "CLOSE", col: "#d8dce8" }
+    ];
+  }
+  // Tab 3: WARP
+  const wRows = ADMIN_WARP_DESTS.map(d => ({
+    id: "warp_" + d.id,
+    dest: d,
+    label: (state.player.map === d.map ? "* " : "") + d.label,
+    col: state.player.map === d.map ? "#78f0a8" : "#dce4ff"
+  }));
+  wRows.push({ id: "close", label: "CLOSE", col: "#d8dce8" });
+  return wRows;
+}
+
+function adjustAdminRow(row, dir) {
+  if (!row) return;
+  if (row.id === "w_today") {
+    const idx = WEATHER_TYPES.indexOf(getWeather());
+    const next = WEATHER_TYPES[(idx + dir + WEATHER_TYPES.length) % WEATHER_TYPES.length];
+    setAdminTodayWeather(next);
+    adminFlash("TODAY: " + ADMIN_WEATHER_NAMES[next], 1.6);
+    sfx("cursor");
+  } else if (row.id === "w_tmrw") {
     const curT = normalizeWeather(state.weatherTomorrow || "sunny");
     const idx = WEATHER_TYPES.indexOf(curT);
-    const next = WEATHER_TYPES[(idx + step + WEATHER_TYPES.length) % WEATHER_TYPES.length];
+    const next = WEATHER_TYPES[(idx + dir + WEATHER_TYPES.length) % WEATHER_TYPES.length];
     setAdminTomorrowWeather(next);
-    adminWeatherFlash = "TMRW: " + ADMIN_WEATHER_NAMES[next];
-    adminWeatherFlashTimer = 1.6;
+    adminFlash("TMRW: " + ADMIN_WEATHER_NAMES[next], 1.6);
     sfx("cursor");
+  } else if (row.id === "s_cash") {
+    adminCashIdx = (adminCashIdx + dir + ADMIN_CASH_PRESETS.length) % ADMIN_CASH_PRESETS.length;
+    sfx("cursor");
+  } else if (row.id === "s_day") {
+    adminDayPick = clamp(adminDayPick + dir, 1, MAX_DAYS);
+    sfx("cursor");
+  } else if (row.id === "s_time") {
+    adminHourPick = (adminHourPick + dir + 24) % 24;
+    sfx("cursor");
+  } else if (row.id === "s_energy") {
+    const mx = getMaxEnergy();
+    const vals = [-1, 0];
+    for (let v = 5; v < mx; v += 5) vals.push(v);
+    let idx = vals.indexOf(adminEnergyPick);
+    if (idx === -1) idx = 0;
+    adminEnergyPick = vals[(idx + dir + vals.length) % vals.length];
+    sfx("cursor");
+  } else if (row.id === "s_happy") {
+    const vals = [-1, 0];
+    for (let v = 5; v <= 95; v += 5) vals.push(v);
+    let idx = vals.indexOf(adminHappyPick);
+    if (idx === -1) idx = 0;
+    adminHappyPick = vals[(idx + dir + vals.length) % vals.length];
+    sfx("cursor");
+  } else if (row.id === "d_floors") {
+    adminFloorPick = (adminFloorPick + dir + ADMIN_FLOOR_MODES.length) % ADMIN_FLOOR_MODES.length;
+    sfx("cursor");
+  } else if (row.id === "d_case") {
+    const cur = state.adminForcedCaseRarity || null;
+    const idx = Math.max(0, ADMIN_CASE_RARITIES.indexOf(cur));
+    const next = ADMIN_CASE_RARITIES[(idx + dir + ADMIN_CASE_RARITIES.length) % ADMIN_CASE_RARITIES.length];
+    adminSetForcedCaseRarity(next);
+    adminFlash("NEXT CASE: " + (next ? next.toUpperCase() : "OFF"), 1.6);
+  }
+}
+
+function runAdminRow(row) {
+  if (!row) return;
+  if (row.id === "close") {
+    sfx("back");
+    scene = adminWeatherReturn || "overworld";
+    return;
+  }
+  // Tab 0: Weather (exact original behavior)
+  if (row.id === "w_today" || row.id === "w_tmrw") { adjustAdminRow(row, 1); return; }
+  if (row.id === "w_storm") {
+    sfx("select");
+    setAdminTodayWeather("storm");
+    adminFlash("THUNDERSTORM SET", 1.8);
+    scene = "overworld";
+    return;
+  }
+  if (row.id === "w_snow") {
+    sfx("select");
+    setAdminTodayWeather("snow");
+    adminFlash("SNOW DAY SET", 1.8);
+    scene = "overworld";
+    return;
+  }
+  if (row.id === "w_strike") {
+    sfx("select");
+    setAdminTodayWeather("storm");
+    scene = "overworld";
+    triggerLightningStrike(true);
+    return;
+  }
+  if (row.id === "w_clear") {
+    sfx("select");
+    state.weather = "sunny";
+    state.weatherTomorrow = "sunny";
+    state.weatherPrev = "sunny";
+    state.weatherTomorrowForced = false;
+    state.weatherForcedToday = false;
+    state.weatherCounts = { storm: 0, snow: 0, lightningStrike: 0 };
+    state.weatherPerfectDay = 0;
+    lightningStrikeAnim = null;
+    lightningTimer = 0;
+    powerFlickerDip = 0;
+    ensureSafeOffWaterTile();
+    saveGame();
+    adminFlash("WEATHER + CAPS CLEARED", 2.0);
+    return;
+  }
+  // Tab 1: Stats
+  if (row.id === "s_cash") {
+    const p = ADMIN_CASH_PRESETS[adminCashIdx] || ADMIN_CASH_PRESETS[0];
+    if (p.id === "custom") {
+      adminModal = "customCash";
+      sfx("select");
+    } else if (p.id === "max") {
+      adminGiveCash(p.amt, true);
+      adminFlash("CASH SET: MAX", 1.6);
+    } else {
+      adminGiveCash(p.amt, false);
+      adminFlash("GAVE " + p.label + " -> " + fmtCompact(state.cash), 1.6);
+    }
+    return;
+  }
+  if (row.id === "s_day") {
+    adminSetDay(adminDayPick);
+    adminFlash("DAY SET: " + state.day, 1.6);
+    return;
+  }
+  if (row.id === "s_time") {
+    adminSetHour(adminHourPick);
+    adminFlash("TIME: " + fmtAdminHour(adminHourPick), 1.6);
+    return;
+  }
+  if (row.id === "s_energy") {
+    adminSetEnergy(adminEnergyPick);
+    adminFlash("ENERGY: " + Math.round(state.energy) + "/" + getMaxEnergy(), 1.6);
+    return;
+  }
+  if (row.id === "s_happy") {
+    adminSetHappiness(adminHappyPick);
+    adminFlash("HAPPINESS: " + Math.round(state.happiness) + "%", 1.6);
+    return;
+  }
+  // Tab 2: Dev tools
+  if (row.id === "d_floors") {
+    const fm = ADMIN_FLOOR_MODES[adminFloorPick] || ADMIN_FLOOR_MODES[0];
+    adminUnlockFloors(fm.id);
+    adminFlash("FLOORS: " + fm.label, 1.6);
+    return;
+  }
+  if (row.id === "d_case") {
+    adjustAdminRow(row, 1);
+    return;
+  }
+  if (row.id === "d_billy") {
+    const ok = adminSpawnBillyHere();
+    if (!ok) {
+      sfx("bump");
+      adminFlash("NO OPEN TILE FOR BILLY", 1.6);
+    }
+    return;
+  }
+  if (row.id === "d_clear") {
+    adminModal = "clear1";
+    adminModalCursor = 0; // Default to NO for safety
+    sfx("select");
+    return;
+  }
+  // Tab 3: Teleport
+  if (row.dest) {
+    adminTeleportTo(row.dest);
+  }
+}
+
+function updateAdminWeather(dt) {
+  if (adminWeatherFlashTimer > 0) adminWeatherFlashTimer = Math.max(0, adminWeatherFlashTimer - dt);
+
+  // Modal: Custom Cash entry (in-canvas, iframe-safe)
+  if (adminModal === "customCash") {
+    const step = ADMIN_CUSTOM_STEPS[adminCustomStepIdx] || 10000;
+    if (just.left) { adminCustomStepIdx = (adminCustomStepIdx - 1 + ADMIN_CUSTOM_STEPS.length) % ADMIN_CUSTOM_STEPS.length; sfx("cursor"); }
+    if (just.right) { adminCustomStepIdx = (adminCustomStepIdx + 1) % ADMIN_CUSTOM_STEPS.length; sfx("cursor"); }
+    if (just.up) { adminCustomCash = clamp(adminCustomCash + step, 0, 999999999); sfx("cursor"); }
+    if (just.down) { adminCustomCash = clamp(adminCustomCash - step, 0, 999999999); sfx("cursor"); }
+    if (just.b) { sfx("back"); adminModal = null; return; }
+    if (just.a) {
+      if (adminCustomCash > 0) {
+        adminGiveCash(adminCustomCash, false);
+        adminFlash("GAVE +" + fmtCompact(adminCustomCash), 1.6);
+      } else {
+        sfx("back");
+      }
+      adminModal = null;
+    }
+    return;
+  }
+
+  // Modal: Clear Current Save Slot double confirmation
+  if (adminModal === "clear1" || adminModal === "clear2") {
+    if (just.left || just.right || just.up || just.down) {
+      adminModalCursor = adminModalCursor === 0 ? 1 : 0;
+      sfx("cursor");
+    }
+    if (just.b) { sfx("back"); adminModal = null; return; }
+    if (just.a) {
+      if (adminModalCursor === 0) {
+        sfx("back");
+        adminModal = null;
+      } else if (adminModal === "clear1") {
+        adminModal = "clear2";
+        adminModalCursor = 0; // Reset to CANCEL on step 2
+        sfx("select");
+      } else {
+        adminClearCurrentSlot();
+      }
+    }
+    return;
+  }
+
+  const rows = getAdminTabRows(adminWeatherTab);
+  const totalSlots = rows.length + 1; // 0 = tab bar, 1..rows.length = rows
+  if (adminWeatherCursor >= totalSlots) adminWeatherCursor = totalSlots - 1;
+
+  if (just.b || just.start) {
+    sfx("back");
+    scene = adminWeatherReturn || "overworld";
+    return;
+  }
+  if (just.up) {
+    adminWeatherCursor = (adminWeatherCursor - 1 + totalSlots) % totalSlots;
+    sfx("cursor");
+  }
+  if (just.down) {
+    adminWeatherCursor = (adminWeatherCursor + 1) % totalSlots;
+    sfx("cursor");
+  }
+
+  const dir = just.right ? 1 : (just.left ? -1 : 0);
+  if (adminWeatherCursor === 0) {
+    if (dir !== 0 || just.a) {
+      const step = dir !== 0 ? dir : 1;
+      adminWeatherTab = (adminWeatherTab + step + ADMIN_TABS.length) % ADMIN_TABS.length;
+      adminWeatherScroll = 0;
+      sfx("cursor");
+    }
+    return;
+  }
+
+  const rowIdx = adminWeatherCursor - 1;
+  const visRows = 7;
+  if (rowIdx < adminWeatherScroll) adminWeatherScroll = rowIdx;
+  if (rowIdx >= adminWeatherScroll + visRows) adminWeatherScroll = rowIdx - visRows + 1;
+  const row = rows[rowIdx];
+  if (dir !== 0) {
+    if (row && row.adj) {
+      adjustAdminRow(row, dir);
+    } else {
+      // On non-slider rows, Left/Right conveniently switches tabs
+      adminWeatherTab = (adminWeatherTab + dir + ADMIN_TABS.length) % ADMIN_TABS.length;
+      adminWeatherCursor = 1;
+      adminWeatherScroll = 0;
+      sfx("cursor");
+    }
     return;
   }
   if (just.a) {
-    sfx("select");
-    if (adminWeatherCursor === 2) {
-      setAdminTodayWeather("storm");
-      adminWeatherFlash = "THUNDERSTORM SET";
-      adminWeatherFlashTimer = 1.8;
-      scene = "overworld";
-    } else if (adminWeatherCursor === 3) {
-      setAdminTodayWeather("snow");
-      adminWeatherFlash = "SNOW DAY SET";
-      adminWeatherFlashTimer = 1.8;
-      scene = "overworld";
-    } else if (adminWeatherCursor === 4) {
-      setAdminTodayWeather("storm");
-      scene = "overworld";
-      triggerLightningStrike(true);
-    } else if (adminWeatherCursor === 5) {
-      state.weather = "sunny";
-      state.weatherTomorrow = "sunny";
-      state.weatherPrev = "sunny";
-      state.weatherTomorrowForced = false;
-      state.weatherForcedToday = false;
-      state.weatherCounts = { storm: 0, snow: 0, lightningStrike: 0 };
-      state.weatherPerfectDay = 0;
-      lightningStrikeAnim = null;
-      lightningTimer = 0;
-      powerFlickerDip = 0;
-      ensureSafeOffWaterTile();
-      saveGame();
-      adminWeatherFlash = "WEATHER + CAPS CLEARED";
-      adminWeatherFlashTimer = 2.0;
-    } else if (adminWeatherCursor === 6) {
-      scene = adminWeatherReturn || "overworld";
-    }
+    runAdminRow(row);
   }
 }
+
+function adminWeatherHandlePointer(gx, gy) {
+  // Handle active modals first
+  if (adminModal === "customCash") {
+    const step = ADMIN_CUSTOM_STEPS[adminCustomStepIdx] || 10000;
+    // - / + amount row (y 62..78)
+    if (gy >= 60 && gy <= 79) {
+      if (gx >= 14 && gx < 80) { adminCustomCash = clamp(adminCustomCash - step, 0, 999999999); sfx("cursor"); return true; }
+      if (gx >= 80 && gx <= 146) { adminCustomCash = clamp(adminCustomCash + step, 0, 999999999); sfx("cursor"); return true; }
+    }
+    // Step change row (y 80..95)
+    if (gy >= 80 && gy <= 95) {
+      const dir = gx < 80 ? -1 : 1;
+      adminCustomStepIdx = (adminCustomStepIdx + dir + ADMIN_CUSTOM_STEPS.length) % ADMIN_CUSTOM_STEPS.length;
+      sfx("cursor");
+      return true;
+    }
+    // CANCEL / GIVE buttons (y 96..115)
+    if (gy >= 96 && gy <= 116) {
+      if (gx < 80) { sfx("back"); adminModal = null; return true; }
+      if (adminCustomCash > 0) {
+        adminGiveCash(adminCustomCash, false);
+        adminFlash("GAVE +" + fmtCompact(adminCustomCash), 1.6);
+      }
+      adminModal = null;
+      return true;
+    }
+    return true;
+  }
+  if (adminModal === "clear1" || adminModal === "clear2") {
+    if (gy >= 80 && gy <= 102) {
+      if (gx >= 16 && gx < 80) { sfx("back"); adminModal = null; return true; }
+      if (gx >= 80 && gx <= 144) {
+        if (adminModal === "clear1") {
+          adminModal = "clear2";
+          adminModalCursor = 0;
+          sfx("select");
+        } else {
+          adminClearCurrentSlot();
+        }
+        return true;
+      }
+    }
+    return true;
+  }
+
+  // Top-right EXIT hit area
+  if (gy >= 4 && gy <= 16 && gx >= 118) {
+    sfx("back");
+    scene = adminWeatherReturn || "overworld";
+    return true;
+  }
+  // 4 Tabs bar (y 17..28, x 8..152 -> 36px each)
+  if (gy >= 16 && gy <= 28 && gx >= 8 && gx <= 152) {
+    const tIdx = clamp(Math.floor((gx - 8) / 36), 0, 3);
+    adminWeatherTab = tIdx;
+    adminWeatherCursor = 1;
+    adminWeatherScroll = 0;
+    sfx("cursor");
+    return true;
+  }
+  // Rows list (y 40..118, 7 visible rows x 11px)
+  const rows = getAdminTabRows(adminWeatherTab);
+  const visRows = 7;
+  if (rows.length > visRows && gx >= 136) {
+    if (gy >= 38 && gy <= 52 && adminWeatherScroll > 0) {
+      adminWeatherScroll = Math.max(0, adminWeatherScroll - 3);
+      adminWeatherCursor = adminWeatherScroll + 1;
+      sfx("cursor");
+      return true;
+    }
+    if (gy >= 105 && gy <= 120 && adminWeatherScroll + visRows < rows.length) {
+      adminWeatherScroll = Math.min(rows.length - visRows, adminWeatherScroll + 3);
+      adminWeatherCursor = adminWeatherScroll + 1;
+      sfx("cursor");
+      return true;
+    }
+  }
+  if (gy >= 40 && gy <= 118 && gx >= 8 && gx <= W - 8) {
+    const r = Math.floor((gy - 40) / 11);
+    const idx = adminWeatherScroll + r;
+    if (r >= 0 && r < visRows && idx >= 0 && idx < rows.length) {
+      const row = rows[idx];
+      adminWeatherCursor = idx + 1;
+      if (row.adj) {
+        // Left side decrements, right side increments, center runs
+        if (gx >= 122) { adjustAdminRow(row, 1); return true; }
+        if (gx >= 98 && gx < 122) { adjustAdminRow(row, -1); return true; }
+      }
+      runAdminRow(row);
+      return true;
+    }
+  }
+  return false;
+}
+
 function drawAdminWeather() {
   drawMapScene(state.player.map);
-  ctx.fillStyle = "rgba(10, 8, 16, 0.80)";
+  ctx.fillStyle = "rgba(10, 8, 16, 0.84)";
   ctx.fillRect(0, 0, W, H);
   drawBox(4, 4, W - 8, H - 8, "#181a24", "#f0c030", "#684810");
 
-  drawTextShadow("ADMIN-TEST-ONLY", 80, 9, "#ffd848", "#301008", "center");
-  drawText("WEATHER DEBUG (TEMP)", 80, 18, "#e06868", "center");
+  // Header
+  drawTextShadow("ADMIN DEV", 10, 8, "#ffd848", "#301008");
+  drawText("S" + activeSlot + " B:EXIT", W - 10, 8, "#b0b8c8", "right");
+
+  // 4-Tab Bar
+  for (let t = 0; t < ADMIN_TABS.length; t++) {
+    const tx = 8 + t * 36;
+    const isAct = t === adminWeatherTab;
+    const isFoc = adminWeatherCursor === 0 && isAct;
+    ctx.fillStyle = isAct ? "#364672" : "#222636";
+    ctx.fillRect(tx, 17, 34, 10);
+    ctx.strokeStyle = isFoc ? "#ffe048" : (isAct ? "#88b4ff" : "#404860");
+    ctx.strokeRect(tx + 0.5, 17.5, 33, 9);
+    drawText(ADMIN_TABS[t], tx + 17, 19, isAct ? "#ffffff" : "#8e96b0", "center");
+  }
+
+  // Context status line
+  let statusTxt = "";
+  let statusCol = "#a8b8d0";
+  if (adminWeatherTab === 0) {
+    const wc = state.weatherCounts || { storm: 0, snow: 0, lightningStrike: 0 };
+    const natStorm = clamp(wc.storm || 0, 0, 2);
+    const natSnow = clamp(wc.snow || 0, 0, 1);
+    const modeTag = state.weatherForcedToday ? " DEV" : " NAT";
+    statusTxt = "D" + state.day + " TS:" + natStorm + "/2 SN:" + natSnow + "/1" + modeTag;
+    statusCol = state.weatherForcedToday ? "#f8d868" : "#a8b8d0";
+  } else if (adminWeatherTab === 1) {
+    statusTxt = fmtCompact(state.cash) + " D" + state.day + " E" + Math.round(state.energy) + " H" + Math.round(state.happiness);
+    statusCol = "#98e8b0";
+  } else if (adminWeatherTab === 2) {
+    const fl = "1" + (state.memberships[2] ? "2" : "-") + (state.memberships[3] ? "3" : "-") + (state.memberships[4] ? "4" : "-");
+    const cr = state.adminForcedCaseRarity ? state.adminForcedCaseRarity.slice(0, 3).toUpperCase() : "OFF";
+    statusTxt = "FL:" + fl + " CASE:" + cr + " S" + activeSlot;
+    statusCol = "#f8d878";
+  } else {
+    statusTxt = "AT: " + (MAPS[state.player.map] ? MAPS[state.player.map].name : state.player.map).toUpperCase();
+    statusCol = "#98d8ff";
+  }
+  drawText(statusTxt, 80, 30, statusCol, "center");
   ctx.fillStyle = "#504830";
-  ctx.fillRect(10, 26, W - 20, 1);
+  ctx.fillRect(10, 38, W - 20, 1);
 
-  const wc = state.weatherCounts || { storm: 0, snow: 0, lightningStrike: 0 };
-  const natStorm = clamp(wc.storm || 0, 0, 2);
-  const natSnow = clamp(wc.snow || 0, 0, 1);
-  const modeTag = state.weatherForcedToday ? " DEV" : " NAT";
-  drawText("D" + state.day + " TS:" + natStorm + "/2 SN:" + natSnow + "/1" + modeTag, 80, 29, state.weatherForcedToday ? "#f8d868" : "#a8b8d0", "center");
+  // Rows
+  const rows = getAdminTabRows(adminWeatherTab);
+  const visRows = 7;
+  const selRowIdx = adminWeatherCursor - 1;
+  if (selRowIdx >= 0) {
+    if (selRowIdx < adminWeatherScroll) adminWeatherScroll = selRowIdx;
+    if (selRowIdx >= adminWeatherScroll + visRows) adminWeatherScroll = selRowIdx - visRows + 1;
+  }
 
-  const curW = getWeather();
-  const tmrwW = normalizeWeather(state.weatherTomorrow || "sunny");
-  const curMeta = WEATHER_META[curW] || WEATHER_META.sunny;
-  const tmrwMeta = WEATHER_META[tmrwW] || WEATHER_META.sunny;
-  const rows = [
-    { label: "TODAY:<" + ADMIN_WEATHER_NAMES[curW] + ">" + (state.weatherForcedToday ? "*" : ""), col: curMeta.tvCol },
-    { label: "TMRW: <" + ADMIN_WEATHER_NAMES[tmrwW] + ">" + (state.weatherTomorrowForced ? "*" : ""), col: tmrwMeta.tvCol },
-    { label: "THUNDERSTORM (TODAY)", col: "#d098ff" },
-    { label: "SNOW (TODAY)", col: "#98e0ff" },
-    { label: "STRIKE LIGHTNING", col: "#ffe868" },
-    { label: "CLEAR WEATHER/CAPS", col: "#78e898" },
-    { label: "CLOSE", col: "#d8dce8" }
-  ];
-
-  for (let i = 0; i < rows.length; i++) {
-    const ry = 40 + i * 11;
-    if (i === adminWeatherCursor) {
+  for (let r = 0; r < visRows; r++) {
+    const idx = adminWeatherScroll + r;
+    if (idx >= rows.length) break;
+    const row = rows[idx];
+    const ry = 42 + r * 11;
+    const isSel = adminWeatherCursor === idx + 1;
+    if (isSel) {
       ctx.fillStyle = "#2c344c";
       ctx.fillRect(10, ry - 2, W - 20, 10);
       drawText("\u25B6", 12, ry, "#ffd848");
     }
-    drawText(rows[i].label, 20, ry, rows[i].col);
+    drawText(row.label, 20, ry, row.col);
+    if (row.adj && isSel) {
+      drawText("<>", W - 12, ry, "#ffd848", "right");
+    }
   }
+  if (adminWeatherScroll > 0) drawText("^", W - 10, 40, "#ffd848", "right");
+  if (adminWeatherScroll + visRows < rows.length) drawText("v", W - 10, 111, "#ffd848", "right");
 
   ctx.fillStyle = "#504830";
-  ctx.fillRect(10, 118, W - 20, 1);
+  ctx.fillRect(10, 120, W - 20, 1);
   if (adminWeatherFlashTimer > 0 && adminWeatherFlash) {
-    drawText(adminWeatherFlash, 80, 122, "#78f0a8", "center");
+    drawText(adminWeatherFlash.slice(0, 26), 80, 124, "#78f0a8", "center");
   } else {
-    drawText("L/R:SET  A:RUN  B:EXIT", 80, 122, "#b0b8c8", "center");
+    drawText(adminWeatherCursor === 0 ? "L/R:TAB  D:LIST  B:EXIT" : "L/R:ADJ  A:RUN  B:EXIT", 80, 124, "#b0b8c8", "center");
   }
-  drawText("REMOVE BEFORE GIT PUSH", 80, 130, "#a05050", "center");
+  drawText("START+LEFTx3 DEV MENU", 80, 132, "#786850", "center");
+
+  // Sub-Modal: Custom Cash
+  if (adminModal === "customCash") {
+    const step = ADMIN_CUSTOM_STEPS[adminCustomStepIdx] || 10000;
+    drawBox(10, 32, W - 20, 86, "#161c2c", "#78f098", "#205838");
+    drawText("GIVE CUSTOM CASH", 80, 38, "#ffd848", "center");
+    drawText(fmtMoney(adminCustomCash), 80, 50, "#78f098", "center");
+
+    ctx.fillStyle = "#28324a";
+    ctx.fillRect(16, 62, 60, 14);
+    ctx.fillRect(84, 62, 60, 14);
+    drawText("- " + fmtCompact(step), 46, 66, "#ff9090", "center");
+    drawText("+ " + fmtCompact(step), 114, 66, "#90ffb0", "center");
+
+    drawText("STEP:<" + fmtCompact(step) + "> (L/R)", 80, 82, "#b8d0ff", "center");
+
+    ctx.fillStyle = "#682830";
+    ctx.fillRect(16, 97, 60, 15);
+    drawText("B:CANCEL", 46, 102, "#ffffff", "center");
+    ctx.fillStyle = "#1f7a44";
+    ctx.fillRect(84, 97, 60, 15);
+    drawText("A:GIVE", 114, 102, "#ffffff", "center");
+  }
+
+  // Sub-Modal: Clear Current Save Slot Double Confirm
+  if (adminModal === "clear1" || adminModal === "clear2") {
+    const isStep2 = adminModal === "clear2";
+    drawBox(10, 36, W - 20, 72, "#241418", isStep2 ? "#ff4850" : "#f0a030", "#681818");
+    drawText(isStep2 ? ("ERASE SLOT #" + activeSlot + "?") : ("CLEAR SLOT #" + activeSlot + "?"), 80, 44, isStep2 ? "#ff6870" : "#ffd868", "center");
+    drawText(isStep2 ? "CONFIRM TWICE (2/2)" : "CONFIRM (1/2)", 80, 55, "#ffffff", "center");
+    drawText("OTHER SLOTS UNTOUCHED", 80, 66, "#a8c8b0", "center");
+
+    ctx.fillStyle = adminModalCursor === 0 ? "#385080" : "#2a2430";
+    ctx.fillRect(18, 82, 58, 18);
+    drawText(isStep2 ? "CANCEL" : "NO", 47, 88, "#ffffff", "center");
+
+    ctx.fillStyle = adminModalCursor === 1 ? "#b82028" : "#3a2024";
+    ctx.fillRect(84, 82, 58, 18);
+    drawText(isStep2 ? "ERASE" : "YES 1/2", 113, 88, "#ffffff", "center");
+  }
 }
 window.__openAdminWeather = () => openAdminWeather();
 // === ADMIN-TEST-ONLY END ===
@@ -12840,11 +13680,13 @@ function getShopItem(id) {
 function getItemPrice(id) {
   const it = getShopItem(id);
   if (!it) return 0;
+  const disc = (typeof getTrinketBuffValue === "function") ? getTrinketBuffValue("discount") : 0;
+  let base = it.price;
   if (it.scalePct) {
     const fl = getHighestUnlockedFloor();
-    return Math.round(FLOORS[fl].maxBet * it.scalePct);
+    base = Math.round(FLOORS[fl].maxBet * it.scalePct);
   }
-  return it.price;
+  return Math.max(1, Math.round(base * (1 - disc)));
 }
 
 function getOwnedConsumableIds() {
@@ -13056,11 +13898,42 @@ function useItem(id) {
   return { ok: false, msg: "Can't use that." };
 }
 
+let invTab = 0; // 0 = ITEMS, 1 = TRINKETS
+let invTrinketCursor = 0;
+let invTrinketScroll = 0;
+let invTrinketModal = null; // null | { mode: "action"|"sellConfirm", itemId: string, cur: number }
+
 function openInventory(returnTo) {
   invReturn = returnTo || "startMenu";
   invCursor = 0;
+  invTab = 0;
+  invTrinketCursor = 0;
+  invTrinketScroll = 0;
+  invTrinketModal = null;
   invMsg = "";
   scene = "inventory";
+}
+
+function sellTrinketFromInventory(itemId) {
+  const it = getMysteryItem(itemId);
+  if (!it) return false;
+  if (!removeTrinketFromCollection(it.id, false)) {
+    sfx("bump");
+    return false;
+  }
+  state.cash += it.val;
+  if (state.cash > state.stats.peakCash) state.stats.peakCash = state.cash;
+  sfx("cash");
+  saveGame();
+  invMsg = "SOLD " + it.short + " +" + fmtCompact(it.val);
+  const rem = getOwnedTrinketsSorted();
+  if (rem.length === 0) {
+    invTrinketCursor = 0;
+    invTrinketScroll = 0;
+  } else if (invTrinketCursor >= rem.length) {
+    invTrinketCursor = rem.length - 1;
+  }
+  return true;
 }
 
 function getInventoryEntries() {
@@ -13073,6 +13946,55 @@ function updateInventory() {
     if (just.a || just.b) { sfx("cursor"); invMsg = ""; }
     return;
   }
+  if (invTrinketModal) {
+    const it = getMysteryItem(invTrinketModal.itemId);
+    if (!it || !(state.trinkets && state.trinkets[it.id] > 0)) {
+      invTrinketModal = null;
+      return;
+    }
+    if (invTrinketModal.mode === "action") {
+      if (just.up) { invTrinketModal.cur = (invTrinketModal.cur + 2) % 3; sfx("cursor"); }
+      if (just.down) { invTrinketModal.cur = (invTrinketModal.cur + 1) % 3; sfx("cursor"); }
+      if (just.b) { sfx("back"); invTrinketModal = null; return; }
+      if (just.a) {
+        if (invTrinketModal.cur === 0) {
+          if (state.equippedTrinket === it.id) {
+            unequipTrinket();
+            sfx("back");
+            invMsg = "UNEQUIPPED " + it.short;
+          } else {
+            equipTrinket(it.id);
+            sfx("select");
+            invMsg = "EQUIPPED " + it.short + "!";
+          }
+          invTrinketModal = null;
+        } else if (invTrinketModal.cur === 1) {
+          invTrinketModal = { mode: "sellConfirm", itemId: it.id, cur: 0 };
+          sfx("select");
+        } else {
+          sfx("back");
+          invTrinketModal = null;
+        }
+      }
+      return;
+    }
+    if (invTrinketModal.mode === "sellConfirm") {
+      if (just.left || just.right || just.up || just.down) {
+        invTrinketModal.cur = invTrinketModal.cur === 0 ? 1 : 0;
+        sfx("cursor");
+      }
+      if (just.b) { sfx("back"); invTrinketModal = null; return; }
+      if (just.a) {
+        if (invTrinketModal.cur === 1) {
+          sellTrinketFromInventory(it.id);
+        } else {
+          sfx("back");
+        }
+        invTrinketModal = null;
+      }
+      return;
+    }
+  }
   if (just.b) {
     sfx("back");
     if (invReturn === "casinoPrompt" && pendingCasinoOpen) {
@@ -13084,16 +14006,181 @@ function updateInventory() {
     }
     return;
   }
-  const entries = getInventoryEntries();
-  if (entries.length === 0) return;
-  if (invCursor >= entries.length) invCursor = entries.length - 1;
-  if (just.up) { invCursor = (invCursor - 1 + entries.length) % entries.length; sfx("cursor"); }
-  if (just.down) { invCursor = (invCursor + 1) % entries.length; sfx("cursor"); }
-  if (just.a) {
-    const res = useItem(entries[invCursor].id);
-    sfx(res.ok ? "win" : "bump");
-    invMsg = res.msg;
-    invCursor = 0;
+  if (just.left || just.right) {
+    invTab = invTab === 0 ? 1 : 0;
+    invTrinketModal = null;
+    sfx("cursor");
+    return;
+  }
+  if (invTab === 0) {
+    const entries = getInventoryEntries();
+    if (entries.length === 0) return;
+    if (invCursor >= entries.length) invCursor = entries.length - 1;
+    if (just.up) { invCursor = (invCursor - 1 + entries.length) % entries.length; sfx("cursor"); }
+    if (just.down) { invCursor = (invCursor + 1) % entries.length; sfx("cursor"); }
+    if (just.a) {
+      const res = useItem(entries[invCursor].id);
+      sfx(res.ok ? "win" : "bump");
+      invMsg = res.msg;
+      invCursor = 0;
+    }
+  } else {
+    const list = getOwnedTrinketsSorted();
+    if (list.length === 0) return;
+    if (invTrinketCursor >= list.length) invTrinketCursor = list.length - 1;
+    if (just.up) {
+      invTrinketCursor = (invTrinketCursor - 1 + list.length) % list.length;
+      sfx("cursor");
+    }
+    if (just.down) {
+      invTrinketCursor = (invTrinketCursor + 1) % list.length;
+      sfx("cursor");
+    }
+    const visRows = 5;
+    if (invTrinketCursor < invTrinketScroll) invTrinketScroll = invTrinketCursor;
+    if (invTrinketCursor >= invTrinketScroll + visRows) invTrinketScroll = invTrinketCursor - visRows + 1;
+    if (just.a) {
+      const sel = list[invTrinketCursor];
+      if (!sel) return;
+      invTrinketModal = { mode: "action", itemId: sel.item.id, cur: 0 };
+      sfx("select");
+    }
+  }
+}
+
+function inventoryHandlePointer(gx, gy) {
+  if (invMsg) {
+    sfx("cursor");
+    invMsg = "";
+    return true;
+  }
+  if (invTrinketModal) {
+    const it = getMysteryItem(invTrinketModal.itemId);
+    if (!it || !(state.trinkets && state.trinkets[it.id] > 0)) {
+      invTrinketModal = null;
+      return true;
+    }
+    if (invTrinketModal.mode === "action") {
+      // Action rows inside modal: y=56..67 (EQUIP/UNEQUIP), y=69..80 (SELL), y=82..93 (CANCEL)
+      if (gx >= 20 && gx <= W - 20) {
+        if (gy >= 55 && gy <= 67) {
+          if (state.equippedTrinket === it.id) {
+            unequipTrinket();
+            sfx("back");
+            invMsg = "UNEQUIPPED " + it.short;
+          } else {
+            equipTrinket(it.id);
+            sfx("select");
+            invMsg = "EQUIPPED " + it.short + "!";
+          }
+          invTrinketModal = null;
+          return true;
+        }
+        if (gy >= 68 && gy <= 80) {
+          invTrinketModal = { mode: "sellConfirm", itemId: it.id, cur: 0 };
+          sfx("select");
+          return true;
+        }
+        if (gy >= 81 && gy <= 94) {
+          sfx("back");
+          invTrinketModal = null;
+          return true;
+        }
+      }
+      sfx("back");
+      invTrinketModal = null;
+      return true;
+    }
+    if (invTrinketModal.mode === "sellConfirm") {
+      if (gy >= 78 && gy <= 96) {
+        if (gx >= 18 && gx < 80) { sfx("back"); invTrinketModal = null; return true; }
+        if (gx >= 80 && gx <= 142) { sellTrinketFromInventory(it.id); invTrinketModal = null; return true; }
+      }
+      return true;
+    }
+  }
+  // Header tabs: ITEMS (x 4..56), TRINKETS (x 58..118), B:BACK (x 120..156)
+  if (gy >= 4 && gy <= 20) {
+    if (gx >= 120) {
+      sfx("back");
+      if (invReturn === "casinoPrompt" && pendingCasinoOpen) {
+        const fn = pendingCasinoOpen;
+        pendingCasinoOpen = null;
+        fn();
+      } else {
+        scene = invReturn || "startMenu";
+      }
+      return true;
+    }
+    if (gx >= 58 && gx < 120) {
+      if (invTab !== 1) { invTab = 1; invTrinketModal = null; sfx("cursor"); }
+      return true;
+    }
+    if (gx >= 4 && gx < 58) {
+      if (invTab !== 0) { invTab = 0; invTrinketModal = null; sfx("cursor"); }
+      return true;
+    }
+  }
+  if (invTab === 0) {
+    const entries = getInventoryEntries();
+    if (entries.length > 0 && gy >= 25 && gy <= 76) {
+      const idx = Math.floor((gy - 27) / 11);
+      if (idx >= 0 && idx < entries.length) {
+        if (invCursor === idx) {
+          const res = useItem(entries[idx].id);
+          sfx(res.ok ? "win" : "bump");
+          invMsg = res.msg;
+          invCursor = 0;
+        } else {
+          invCursor = idx;
+          sfx("cursor");
+        }
+        return true;
+      }
+    }
+    return false;
+  } else {
+    const list = getOwnedTrinketsSorted();
+    if (list.length === 0) return false;
+    const visRows = 5;
+    if (gy >= 36 && gy <= 91) {
+      const row = Math.floor((gy - 37) / 11);
+      const idx = invTrinketScroll + row;
+      if (row >= 0 && row < visRows && idx >= 0 && idx < list.length) {
+        if (invTrinketCursor === idx) {
+          const sel = list[idx];
+          invTrinketModal = { mode: "action", itemId: sel.item.id, cur: 0 };
+          sfx("select");
+        } else {
+          invTrinketCursor = idx;
+          sfx("cursor");
+        }
+        return true;
+      }
+    }
+    // Bottom detail box action buttons: EQUIP (x 8..78), SELL (x 82..152)
+    if (gy >= 123 && gy <= 140) {
+      const sel = list[invTrinketCursor];
+      if (sel) {
+        if (gx < 80) {
+          if (state.equippedTrinket === sel.item.id) {
+            unequipTrinket();
+            sfx("back");
+            invMsg = "UNEQUIPPED " + sel.item.short;
+          } else {
+            equipTrinket(sel.item.id);
+            sfx("select");
+            invMsg = "EQUIPPED " + sel.item.short + "!";
+          }
+          return true;
+        } else {
+          invTrinketModal = { mode: "sellConfirm", itemId: sel.item.id, cur: 0 };
+          sfx("select");
+          return true;
+        }
+      }
+    }
+    return false;
   }
 }
 
@@ -13101,50 +14188,190 @@ function drawInventory() {
   ctx.fillStyle = "#141824";
   ctx.fillRect(0, 0, W, H);
 
+  // Top tab bar
   drawBox(4, 4, W - 8, 16);
-  drawText("ITEMS", 9, 9, "#284898");
-  drawText(invReturn === "casinoPrompt" ? "B:PLAY" : "B:BACK", W - 9, 9, "#505060", "right");
+  // Active tab highlight
+  ctx.fillStyle = invTab === 0 ? "#284898" : "#d8d4c4";
+  ctx.fillRect(7, 7, 46, 10);
+  drawText("ITEMS", 30, 9, invTab === 0 ? "#ffffff" : "#505060", "center");
 
-  // Consumables list
-  const entries = getInventoryEntries();
-  drawBox(4, 22, W - 8, 56);
-  if (entries.length === 0) {
-    drawText("NO ITEMS HELD", W / 2, 46, "#707080", "center");
+  ctx.fillStyle = invTab === 1 ? "#6830a8" : "#d8d4c4";
+  ctx.fillRect(55, 7, 60, 10);
+  drawText("TRINKETS", 85, 9, invTab === 1 ? "#ffffff" : "#505060", "center");
+
+  drawText(invReturn === "casinoPrompt" ? "B:GO" : "B:BK", W - 8, 9, "#505060", "right");
+
+  if (invTab === 0) {
+    // Consumables list
+    const entries = getInventoryEntries();
+    drawBox(4, 22, W - 8, 56);
+    if (entries.length === 0) {
+      drawText("NO ITEMS HELD", W / 2, 46, "#707080", "center");
+    } else {
+      if (invCursor >= entries.length) invCursor = entries.length - 1;
+      for (let i = 0; i < entries.length; i++) {
+        const it = entries[i];
+        const ry = 29 + i * 11;
+        if (i === invCursor) drawText("\u25B6", 8, ry, "#141418");
+        drawText(it.shortName, 16, ry, "#141418");
+        drawText("x1", W - 9, ry, "#187840", "right");
+      }
+    }
+
+    // Active effects & equipment
+    drawBox(4, 80, W - 8, 60);
+    drawText("ACTIVE / EQUIP", 9, 86, "#284898");
+    drawText("L/R:TRINKET", W - 9, 86, "#6830a8", "right");
+    const lines = [];
+    const ef = state.activeEffects || {};
+    if (ef.onTheHouseActive) lines.push("ON THE HOUSE (1G)");
+    if (ef.doubleDownActive) lines.push("DBL DOWN COLA (1D)");
+    if (ef.deadHeatActive) lines.push("DEAD HEAT (1D)");
+    if (ef.coffinKeychainMinutes > 0) {
+      const hrs = Math.max(1, Math.ceil(ef.coffinKeychainMinutes / 60));
+      lines.push("COFFIN KEY 2XL (" + hrs + "H)");
+    }
+    if (state.equipment && state.equipment.blueLightGlasses) lines.push("BLUE GLASSES (E/2)");
+    if (state.equipment && state.equipment.lanternCharm) lines.push("LANTERN CHARM (+1%L)");
+    if (state.billy && state.billy.luckyChip) lines.push("LUCKY CHIP (+1%L)");
+    const eqTr = getEquippedTrinket();
+    if (eqTr && eqTr.buff) {
+      lines.push("EQ:" + eqTr.short.slice(0, 10) + " " + eqTr.buff.label);
+    }
+    if (lines.length === 0) {
+      drawText("NONE ACTIVE", 9, 98, "#707080");
+    } else {
+      const stepY = lines.length > 4 ? 7 : 8;
+      for (let i = 0; i < Math.min(lines.length, 5); i++) {
+        drawText(lines[i], 9, 95 + i * stepY, "#186848");
+      }
+    }
+    drawText(entries.length > 0 ? "A:USE  B:DONE" : "L/R:TAB  B:DONE", W - 9, 130, "#606070", "right");
   } else {
-    if (invCursor >= entries.length) invCursor = entries.length - 1;
-    for (let i = 0; i < entries.length; i++) {
-      const it = entries[i];
-      const ry = 29 + i * 11;
-      if (i === invCursor) drawText("\u25B6", 8, ry, "#141418");
-      drawText(it.shortName, 16, ry, "#141418");
-      drawText("x1", W - 9, ry, "#187840", "right");
+    // TRINKETS collection tab (sorted Gold -> Red -> Purple, then value desc)
+    const list = getOwnedTrinketsSorted();
+    const eqTr = getEquippedTrinket();
+    drawBox(4, 22, W - 8, 72);
+    // Equipped header line
+    if (eqTr && eqTr.buff) {
+      drawText("EQ:" + eqTr.short, 9, 27, "#6830a8");
+      drawText(eqTr.buff.label, W - 9, 27, "#187840", "right");
+    } else {
+      drawText("EQUIPPED: NONE", 9, 27, "#707080");
+      drawText(list.length + " OWNED", W - 9, 27, "#505060", "right");
+    }
+    ctx.fillStyle = "#c4bfb0";
+    ctx.fillRect(8, 35, W - 16, 1);
+
+    if (list.length === 0) {
+      drawText("NO TRINKETS YET", W / 2, 54, "#707080", "center");
+      drawText("OPEN MORRIS CASES!", W / 2, 66, "#505060", "center");
+    } else {
+      const visRows = 5;
+      if (invTrinketCursor >= list.length) invTrinketCursor = list.length - 1;
+      if (invTrinketCursor < invTrinketScroll) invTrinketScroll = invTrinketCursor;
+      if (invTrinketCursor >= invTrinketScroll + visRows) invTrinketScroll = invTrinketCursor - visRows + 1;
+
+      for (let r = 0; r < visRows; r++) {
+        const idx = invTrinketScroll + r;
+        if (idx >= list.length) break;
+        const ent = list[idx];
+        const it = ent.item;
+        const rar = MYSTERY_RARITIES[it.rarity];
+        const ry = 38 + r * 11;
+        const isSel = idx === invTrinketCursor;
+        const isEq = state.equippedTrinket === it.id;
+
+        if (isSel) {
+          ctx.fillStyle = "#e6e0cc";
+          ctx.fillRect(7, ry - 1, W - 14, 10);
+          drawText("\u25B6", 8, ry + 1, "#141418");
+        }
+        // Rarity color pip
+        ctx.fillStyle = rar ? rar.border : "#888";
+        ctx.fillRect(15, ry + 1, 4, 6);
+        const nameTxt = (isEq ? "*" : "") + it.short.slice(0, 11);
+        drawText(nameTxt, 21, ry + 1, isEq ? "#6830a8" : "#141418");
+        const qtyTxt = ent.count > 1 ? ("x" + ent.count + " ") : "";
+        drawText(qtyTxt + fmtCompact(it.val), W - 9, ry + 1, "#186848", "right");
+      }
+      if (invTrinketScroll > 0) drawText("^", W - 7, 36, "#505060", "right");
+      if (invTrinketScroll + visRows < list.length) drawText("v", W - 7, 84, "#505060", "right");
+    }
+
+    // Selected trinket detail box (with crisp sprite preview + EQUIP / SELL buttons)
+    drawBox(4, 96, W - 8, 44);
+    if (list.length > 0 && list[invTrinketCursor]) {
+      const sel = list[invTrinketCursor];
+      const it = sel.item;
+      const rar = MYSTERY_RARITIES[it.rarity];
+      const isEq = state.equippedTrinket === it.id;
+
+      // Rarity-framed 22x22 sprite preview on left
+      ctx.fillStyle = rar.well || rar.bg;
+      ctx.fillRect(8, 100, 22, 22);
+      ctx.strokeStyle = rar.border;
+      ctx.strokeRect(8.5, 100.5, 21, 21);
+      if (typeof drawMysterySprite === "function") {
+        drawMysterySprite(it, 19, 111);
+      }
+
+      drawText(it.name.toUpperCase().slice(0, 19), 34, 100, "#141418");
+      drawText(rar.label, 34, 109, rar.bg);
+      drawText(fmtCompact(it.val) + (sel.count > 1 ? (" x" + sel.count) : ""), W - 9, 109, "#187840", "right");
+      drawText(it.buff ? it.buff.label : "NO BUFF", 34, 118, "#284898");
+
+      // Action bar: EQUIP/UNEQUIP | SELL (tap directly or press A for menu)
+      ctx.fillStyle = isEq ? "#8a2834" : "#5c2a88";
+      ctx.fillRect(8, 126, 68, 10);
+      drawText(isEq ? "UNEQUIP" : "EQUIP", 42, 128, "#ffffff", "center");
+
+      ctx.fillStyle = "#1f7a44";
+      ctx.fillRect(82, 126, 70, 10);
+      drawText("SELL " + fmtCompact(it.val), 117, 128, "#ffffff", "center");
+    } else {
+      drawText("KEEP PURPLE/RED/GOLD", W / 2, 110, "#505060", "center");
+      drawText("EQUIP 1 OR SELL FOR $", W / 2, 122, "#6830a8", "center");
     }
   }
 
-  // Active effects & equipment
-  drawBox(4, 80, W - 8, 60);
-  drawText("ACTIVE / EQUIP", 9, 86, "#284898");
-  const lines = [];
-  const ef = state.activeEffects || {};
-  if (ef.onTheHouseActive) lines.push("ON THE HOUSE (1G)");
-  if (ef.doubleDownActive) lines.push("DBL DOWN COLA (1D)");
-  if (ef.deadHeatActive) lines.push("DEAD HEAT (1D)");
-  if (ef.coffinKeychainMinutes > 0) {
-    const hrs = Math.max(1, Math.ceil(ef.coffinKeychainMinutes / 60));
-    lines.push("COFFIN KEY 2XL (" + hrs + "H)");
-  }
-  if (state.equipment && state.equipment.blueLightGlasses) lines.push("BLUE GLASSES (E/2)");
-  if (state.equipment && state.equipment.lanternCharm) lines.push("LANTERN CHARM (+1%L)");
-  if (state.billy && state.billy.luckyChip) lines.push("LUCKY CHIP (+1%L)");
-  if (lines.length === 0) {
-    drawText("NONE ACTIVE", 9, 98, "#707080");
-  } else {
-    const stepY = lines.length > 4 ? 7 : 9;
-    for (let i = 0; i < Math.min(lines.length, 5); i++) {
-      drawText(lines[i], 9, 95 + i * stepY, "#186848");
+  if (invTrinketModal) {
+    const it = getMysteryItem(invTrinketModal.itemId);
+    if (it) {
+      if (invTrinketModal.mode === "action") {
+        const isEq = state.equippedTrinket === it.id;
+        drawBox(16, 40, W - 32, 58, "#f8f4e4");
+        drawText(it.short.slice(0, 18), W / 2, 46, "#141418", "center");
+        const actOpts = [
+          isEq ? "UNEQUIP" : "EQUIP",
+          "SELL " + fmtCompact(it.val),
+          "CANCEL"
+        ];
+        for (let i = 0; i < actOpts.length; i++) {
+          const ry = 56 + i * 13;
+          const act = invTrinketModal.cur === i;
+          ctx.fillStyle = act ? (i === 1 ? "#1f7a44" : (i === 0 ? "#5c2a88" : "#505870")) : "#e0dcc8";
+          ctx.fillRect(22, ry, W - 44, 11);
+          drawText((act ? "\u25B6 " : "") + actOpts[i], W / 2, ry + 2, act ? "#ffffff" : "#242430", "center");
+        }
+      } else if (invTrinketModal.mode === "sellConfirm") {
+        const cnt = (state.trinkets && state.trinkets[it.id]) || 0;
+        const willUneq = state.equippedTrinket === it.id && cnt <= 1;
+        drawBox(12, 42, W - 24, 58, "#f8f4e4");
+        drawText("SELL TRINKET?", W / 2, 48, "#141418", "center");
+        drawText(it.short.slice(0, 18), W / 2, 58, "#505060", "center");
+        drawText("+" + fmtMoney(it.val) + (willUneq ? " (UNEQ)" : ""), W / 2, 67, "#187840", "center");
+
+        ctx.fillStyle = invTrinketModal.cur === 0 ? "#882830" : "#d8d4c4";
+        ctx.fillRect(20, 79, 54, 15);
+        drawText("NO", 47, 83, invTrinketModal.cur === 0 ? "#ffffff" : "#404050", "center");
+
+        ctx.fillStyle = invTrinketModal.cur === 1 ? "#1f7a44" : "#d8d4c4";
+        ctx.fillRect(86, 79, 54, 15);
+        drawText("YES", 113, 83, invTrinketModal.cur === 1 ? "#ffffff" : "#404050", "center");
+      }
     }
   }
-  drawText(entries.length > 0 ? "A:USE  B:DONE" : "B:DONE", W - 9, 130, "#606070", "right");
 
   if (invMsg) {
     drawBox(12, 50, W - 24, 44);
@@ -13153,6 +14380,1302 @@ function drawInventory() {
       drawText(ml[i], W / 2, 59 + i * 10, "#141418", "center");
     }
     drawText("A/B: OK", W - 18, 82, "#505060", "right");
+  }
+}
+
+// =========================================================================
+// MORRIS MYSTERY CASES (4 steep tiers, 5 rarities, NO pink tier, 108 items)
+// =========================================================================
+const MYSTERY_RARITIES = {
+  grey:   { id: "grey",   label: "GREY",   rank: 1, chance: 0.690, autoSell: true,  bg: "#3c414e", well: "#262a34", border: "#848c9e", hi: "#bcc4d4", glow: "#52586a", glowHi: "#8e96a8", txt: "#e4e8f0" },
+  blue:   { id: "blue",   label: "BLUE",   rank: 2, chance: 0.200, autoSell: true,  bg: "#163b7a", well: "#0e2652", border: "#4490f4", hi: "#84c4ff", glow: "#2458b0", glowHi: "#5ca8ff", txt: "#dceeff" },
+  purple: { id: "purple", label: "PURPLE", rank: 3, chance: 0.090, autoSell: false, bg: "#461874", well: "#2a0e4a", border: "#a84cff", hi: "#dfb0ff", glow: "#762cc4", glowHi: "#c878ff", txt: "#f2dcff" },
+  red:    { id: "red",    label: "RED",    rank: 4, chance: 0.019, autoSell: false, bg: "#7c101c", well: "#4a0810", border: "#ff3044", hi: "#ff929a", glow: "#c81c2c", glowHi: "#ff5c6a", txt: "#ffe0e4" },
+  gold:   { id: "gold",   label: "GOLD",   rank: 5, chance: 0.001, autoSell: false, bg: "#785004", well: "#483002", border: "#ffd020", hi: "#fff8a4", glow: "#c88e08", glowHi: "#ffe858", txt: "#fff8c8" }
+};
+const MYSTERY_RARITY_ORDER = ["grey", "blue", "purple", "red", "gold"];
+
+const MYSTERY_TIERS = [
+  { id: "dusty",  name: "DUSTY CASE",  short: "DUSTY",  price: 250,    col: "#7e6e58", hi: "#d8c8a8", sub: "MAX $25K" },
+  { id: "sealed", name: "SEALED CASE", short: "SEALED", price: 2500,   col: "#2c5a98", hi: "#78b4f8", sub: "MAX $250K" },
+  { id: "vault",  name: "VAULT CASE",  short: "VAULT",  price: 25000,  col: "#5c2a88", hi: "#be80f8", sub: "MAX $500K" },
+  { id: "grave",  name: "GRAVE CASE",  short: "GRAVE",  price: 250000, col: "#9a6c10", hi: "#f8d448", sub: "MAX $5M" }
+];
+
+const MYSTERY_ITEMS = [
+  // ---- TIER 1: DUSTY ($250) ----
+  // Grey (9, $25-$100)
+  { id: "d_g1", tier: "dusty", rarity: "grey", name: "Bent Spoon", short: "BENT SPOON", val: 25, icon: "spoon" },
+  { id: "d_g2", tier: "dusty", rarity: "grey", name: "Cracked Chip", short: "CRACKED CHIP", val: 35, icon: "chip_crack" },
+  { id: "d_g3", tier: "dusty", rarity: "grey", name: "Fake Chain", short: "FAKE CHAIN", val: 45, icon: "chain" },
+  { id: "d_g4", tier: "dusty", rarity: "grey", name: "Rusty Key", short: "RUSTY KEY", val: 55, icon: "key" },
+  { id: "d_g5", tier: "dusty", rarity: "grey", name: "Chipped Mug", short: "CHIPPED MUG", val: 65, icon: "mug" },
+  { id: "d_g6", tier: "dusty", rarity: "grey", name: "Torn Ticket", short: "TORN TICKET", val: 75, icon: "ticket" },
+  { id: "d_g7", tier: "dusty", rarity: "grey", name: "Wooden Nickel", short: "WOOD NICKEL", val: 80, icon: "coin" },
+  { id: "d_g8", tier: "dusty", rarity: "grey", name: "Brass Button", short: "BRASS BUTTON", val: 90, icon: "button" },
+  { id: "d_g9", tier: "dusty", rarity: "grey", name: "Plastic Gem", short: "PLASTIC GEM", val: 100, icon: "gem" },
+  // Blue (6, $150-$300)
+  { id: "d_b1", tier: "dusty", rarity: "blue", name: "Lucky Coin", short: "LUCKY COIN", val: 150, icon: "coin" },
+  { id: "d_b2", tier: "dusty", rarity: "blue", name: "Rabbit Foot", short: "RABBIT FOOT", val: 180, icon: "rabbitfoot" },
+  { id: "d_b3", tier: "dusty", rarity: "blue", name: "Silver Thimble", short: "SLV THIMBLE", val: 210, icon: "thimble" },
+  { id: "d_b4", tier: "dusty", rarity: "blue", name: "Old Casino Chip", short: "OLD CHIP", val: 240, icon: "chip" },
+  { id: "d_b5", tier: "dusty", rarity: "blue", name: "Copper Compass", short: "CPR COMPASS", val: 270, icon: "compass" },
+  { id: "d_b6", tier: "dusty", rarity: "blue", name: "Ivory Die", short: "IVORY DIE", val: 300, icon: "dice" },
+  // Purple (6, $500-$1,500)
+  { id: "d_p1", tier: "dusty", rarity: "purple", name: "Gold Pocket Watch", short: "POCKET WATCH", val: 500, icon: "watch", buff: { type: "energy", val: 5, label: "+5 MAX E" } },
+  { id: "d_p2", tier: "dusty", rarity: "purple", name: "Pearl Earring", short: "PRL EARRING", val: 700, icon: "pearl", buff: { type: "happiness", val: 2, label: "+2 DAY HAP" } },
+  { id: "d_p3", tier: "dusty", rarity: "purple", name: "Antique Compass", short: "ANTQ COMPASS", val: 900, icon: "compass", buff: { type: "discount", val: 0.02, label: "2% SHOP OFF" } },
+  { id: "d_p4", tier: "dusty", rarity: "purple", name: "Diamond Cufflink", short: "DMND CUFFLK", val: 1100, icon: "cufflink", buff: { type: "payout", val: 0.01, label: "+1% WIN PAY" } },
+  { id: "d_p5", tier: "dusty", rarity: "purple", name: "Ruby Brooch", short: "RUBY BROOCH", val: 1300, icon: "brooch", buff: { type: "luck", val: 0.002, label: "+0.2% LUCK" } },
+  { id: "d_p6", tier: "dusty", rarity: "purple", name: "Sapphire Ring", short: "SAPPHR RING", val: 1500, icon: "ring", buff: { type: "energy", val: 6, label: "+6 MAX E" } },
+  // Red (3, $7,500)
+  { id: "d_r1", tier: "dusty", rarity: "red", name: "Cursed Dice", short: "CURSED DICE", val: 7500, icon: "dice_pair", buff: { type: "luck", val: 0.004, label: "+0.4% LUCK" } },
+  { id: "d_r2", tier: "dusty", rarity: "red", name: "Golden Horseshoe", short: "GLD HRSHOE", val: 7500, icon: "shoe", buff: { type: "payout", val: 0.015, label: "+1.5% PAY" } },
+  { id: "d_r3", tier: "dusty", rarity: "red", name: "Meteorite Chunk", short: "METEOR CHNK", val: 7500, icon: "meteor", buff: { type: "energy", val: 8, label: "+8 MAX E" } },
+  // Gold (3, $25,000)
+  { id: "d_o1", tier: "dusty", rarity: "gold", name: "Mini Heart Ruby", short: "MINI HT RBY", val: 25000, icon: "heart", buff: { type: "happiness", val: 3, label: "+3 DAY HAP" } },
+  { id: "d_o2", tier: "dusty", rarity: "gold", name: "Solid Gold Chip", short: "GOLD CHIP", val: 25000, icon: "chip", buff: { type: "payout", val: 0.02, label: "+2% WIN PAY" } },
+  { id: "d_o3", tier: "dusty", rarity: "gold", name: "Billy Ring Replica", short: "BILLY RPLCA", val: 25000, icon: "crownring", buff: { type: "luck", val: 0.006, label: "+0.6% LUCK" } },
+
+  // ---- TIER 2: SEALED ($2,500) ----
+  // Grey (9, $250-$1,000)
+  { id: "s_g1", tier: "sealed", rarity: "grey", name: "Tarnished Locket", short: "TARN LOCKET", val: 250, icon: "locket" },
+  { id: "s_g2", tier: "sealed", rarity: "grey", name: "Scratched Lighter", short: "OLD LIGHTER", val: 350, icon: "lighter" },
+  { id: "s_g3", tier: "sealed", rarity: "grey", name: "Dented Flask", short: "DENT FLASK", val: 450, icon: "flask" },
+  { id: "s_g4", tier: "sealed", rarity: "grey", name: "Split Deck", short: "SPLIT DECK", val: 550, icon: "cards" },
+  { id: "s_g5", tier: "sealed", rarity: "grey", name: "Tin Cufflink", short: "TIN CUFFLNK", val: 650, icon: "cufflink" },
+  { id: "s_g6", tier: "sealed", rarity: "grey", name: "Worn Money Clip", short: "WORN CLIP", val: 750, icon: "clip" },
+  { id: "s_g7", tier: "sealed", rarity: "grey", name: "Faded Dealer Pin", short: "DEALER PIN", val: 800, icon: "pin" },
+  { id: "s_g8", tier: "sealed", rarity: "grey", name: "Glass Monocle", short: "GLS MONOCLE", val: 900, icon: "monocle" },
+  { id: "s_g9", tier: "sealed", rarity: "grey", name: "Brass Knuckle Ring", short: "BRASS RING", val: 1000, icon: "ring" },
+  // Blue (6, $1,500-$3,000)
+  { id: "s_b1", tier: "sealed", rarity: "blue", name: "Sterling Silver Chip", short: "STRLG CHIP", val: 1500, icon: "chip" },
+  { id: "s_b2", tier: "sealed", rarity: "blue", name: "Engraved Zippo", short: "ENGV ZIPPO", val: 1800, icon: "lighter" },
+  { id: "s_b3", tier: "sealed", rarity: "blue", name: "Onyx Tie Clip", short: "ONYX CLIP", val: 2100, icon: "clip" },
+  { id: "s_b4", tier: "sealed", rarity: "blue", name: "Vintage Slot Token", short: "SLOT TOKEN", val: 2400, icon: "coin" },
+  { id: "s_b5", tier: "sealed", rarity: "blue", name: "Amber Signet", short: "AMBR SIGNET", val: 2700, icon: "ring" },
+  { id: "s_b6", tier: "sealed", rarity: "blue", name: "Bone Gambler Die", short: "BONE DIE", val: 3000, icon: "dice" },
+  // Purple (6, $5,000-$15,000)
+  { id: "s_p1", tier: "sealed", rarity: "purple", name: "Chronograph Watch", short: "CHRONO WTCH", val: 5000, icon: "watch", buff: { type: "energy", val: 10, label: "+10 MAX E" } },
+  { id: "s_p2", tier: "sealed", rarity: "purple", name: "Black Pearl Stud", short: "BLK PEARL", val: 7000, icon: "pearl", buff: { type: "happiness", val: 3, label: "+3 DAY HAP" } },
+  { id: "s_p3", tier: "sealed", rarity: "purple", name: "Brass Sextant", short: "BRS SEXTANT", val: 9000, icon: "sextant", buff: { type: "discount", val: 0.04, label: "4% SHOP OFF" } },
+  { id: "s_p4", tier: "sealed", rarity: "purple", name: "Platinum Cufflinks", short: "PLAT CUFFLK", val: 11000, icon: "cufflink", buff: { type: "payout", val: 0.015, label: "+1.5% PAY" } },
+  { id: "s_p5", tier: "sealed", rarity: "purple", name: "Emerald Lapel Pin", short: "EMRLD PIN", val: 13000, icon: "pin", buff: { type: "luck", val: 0.004, label: "+0.4% LUCK" } },
+  { id: "s_p6", tier: "sealed", rarity: "purple", name: "Garnet Signet Ring", short: "GARNET RING", val: 15000, icon: "ring", buff: { type: "energy", val: 12, label: "+12 MAX E" } },
+  // Red (3, $75,000)
+  { id: "s_r1", tier: "sealed", rarity: "red", name: "Loaded Ivory Dice", short: "IVORY DICE", val: 75000, icon: "dice_pair", buff: { type: "luck", val: 0.007, label: "+0.7% LUCK" } },
+  { id: "s_r2", tier: "sealed", rarity: "red", name: "Gilded Clover Coin", short: "CLOVER COIN", val: 75000, icon: "clover", buff: { type: "payout", val: 0.025, label: "+2.5% PAY" } },
+  { id: "s_r3", tier: "sealed", rarity: "red", name: "Starlight Shard", short: "STAR SHARD", val: 75000, icon: "meteor", buff: { type: "discount", val: 0.06, label: "6% SHOP OFF" } },
+  // Gold (3, $250,000)
+  { id: "s_o1", tier: "sealed", rarity: "gold", name: "Crimson Heart Pendant", short: "CRMSN HEART", val: 250000, icon: "heart", buff: { type: "happiness", val: 4, label: "+4 DAY HAP" } },
+  { id: "s_o2", tier: "sealed", rarity: "gold", name: "Bullion Casino Chip", short: "BULLION CHP", val: 250000, icon: "chip", buff: { type: "payout", val: 0.03, label: "+3% WIN PAY" } },
+  { id: "s_o3", tier: "sealed", rarity: "gold", name: "Signed Dealer Ring", short: "DEALER RING", val: 250000, icon: "crownring", buff: { type: "luck", val: 0.009, label: "+0.9% LUCK" } },
+
+  // ---- TIER 3: VAULT ($25,000) ----
+  // Grey (9, $2,500-$10,000)
+  { id: "v_g1", tier: "vault", rarity: "grey", name: "Lead Vault Seal", short: "VAULT SEAL", val: 2500, icon: "seal" },
+  { id: "v_g2", tier: "vault", rarity: "grey", name: "Bent Silver Fork", short: "SLV FORK", val: 3500, icon: "fork" },
+  { id: "v_g3", tier: "vault", rarity: "grey", name: "Cracked Onyx Chip", short: "ONYX CHIP", val: 4500, icon: "chip_crack" },
+  { id: "v_g4", tier: "vault", rarity: "grey", name: "Iron Safe Key", short: "SAFE KEY", val: 5500, icon: "key" },
+  { id: "v_g5", tier: "vault", rarity: "grey", name: "Pewter Goblet", short: "PWTR GOBLET", val: 6500, icon: "goblet" },
+  { id: "v_g6", tier: "vault", rarity: "grey", name: "Voided Bearer Bond", short: "BEARER BOND", val: 7500, icon: "bond" },
+  { id: "v_g7", tier: "vault", rarity: "grey", name: "Scuffed Gold Chain", short: "SCUFF CHAIN", val: 8000, icon: "chain" },
+  { id: "v_g8", tier: "vault", rarity: "grey", name: "Bronze Poker Guard", short: "POKER GUARD", val: 9000, icon: "coin" },
+  { id: "v_g9", tier: "vault", rarity: "grey", name: "Cut Quartz Stone", short: "QUARTZ GEM", val: 10000, icon: "gem" },
+  // Blue (6, $15,000-$30,000)
+  { id: "v_b1", tier: "vault", rarity: "blue", name: "Platinum Vault Coin", short: "PLAT COIN", val: 15000, icon: "coin" },
+  { id: "v_b2", tier: "vault", rarity: "blue", name: "Gilded Rabbit Charm", short: "GLD CHARM", val: 18000, icon: "rabbitfoot" },
+  { id: "v_b3", tier: "vault", rarity: "blue", name: "Silver Snuff Box", short: "SNUFF BOX", val: 21000, icon: "box" },
+  { id: "v_b4", tier: "vault", rarity: "blue", name: "High-Limit Plaque", short: "HI-LIM PLAQ", val: 24000, icon: "plaque" },
+  { id: "v_b5", tier: "vault", rarity: "blue", name: "Nautical Gyro Compass", short: "GYRO COMP", val: 27000, icon: "compass" },
+  { id: "v_b6", tier: "vault", rarity: "blue", name: "Obsidian Casino Die", short: "OBSDN DIE", val: 30000, icon: "dice" },
+  // Purple (6, $50,000-$150,000)
+  { id: "v_p1", tier: "vault", rarity: "purple", name: "Tourbillon Watch", short: "TOURB WATCH", val: 50000, icon: "watch", buff: { type: "energy", val: 15, label: "+15 MAX E" } },
+  { id: "v_p2", tier: "vault", rarity: "purple", name: "South Sea Pearl Drop", short: "SEA PEARL", val: 70000, icon: "pearl", buff: { type: "happiness", val: 4, label: "+4 DAY HAP" } },
+  { id: "v_p3", tier: "vault", rarity: "purple", name: "Gold Astrolabe", short: "ASTROLABE", val: 90000, icon: "astrolabe", buff: { type: "discount", val: 0.06, label: "6% SHOP OFF" } },
+  { id: "v_p4", tier: "vault", rarity: "purple", name: "Pave Diamond Studs", short: "PAVE STUDS", val: 110000, icon: "cufflink", buff: { type: "payout", val: 0.025, label: "+2.5% PAY" } },
+  { id: "v_p5", tier: "vault", rarity: "purple", name: "Imperial Ruby Brooch", short: "IMP BROOCH", val: 130000, icon: "brooch", buff: { type: "luck", val: 0.007, label: "+0.7% LUCK" } },
+  { id: "v_p6", tier: "vault", rarity: "purple", name: "Star Sapphire Band", short: "STAR SAPPHR", val: 150000, icon: "ring", buff: { type: "energy", val: 18, label: "+18 MAX E" } },
+  // Red (3, $250,000)
+  { id: "v_r1", tier: "vault", rarity: "red", name: "Bloodstone Dice Pair", short: "BLOOD DICE", val: 250000, icon: "dice_pair", buff: { type: "luck", val: 0.010, label: "+1.0% LUCK" } },
+  { id: "v_r2", tier: "vault", rarity: "red", name: "Platinum Horseshoe", short: "PLAT HRSHOE", val: 250000, icon: "shoe", buff: { type: "payout", val: 0.035, label: "+3.5% PAY" } },
+  { id: "v_r3", tier: "vault", rarity: "red", name: "Lunar Iron Core", short: "LUNAR CORE", val: 250000, icon: "meteor", buff: { type: "discount", val: 0.08, label: "8% SHOP OFF" } },
+  // Gold (3, $500,000)
+  { id: "v_o1", tier: "vault", rarity: "gold", name: "Vault Heart Ruby", short: "VLT HT RUBY", val: 500000, icon: "heart", buff: { type: "happiness", val: 5, label: "+5 DAY HAP" } },
+  { id: "v_o2", tier: "vault", rarity: "gold", name: "24K Sovereign Plaque", short: "24K PLAQUE", val: 500000, icon: "plaque", buff: { type: "payout", val: 0.04, label: "+4% WIN PAY" } },
+  { id: "v_o3", tier: "vault", rarity: "gold", name: "Penthouse Crown Ring", short: "CROWN RING", val: 500000, icon: "crownring", buff: { type: "luck", val: 0.012, label: "+1.2% LUCK" } },
+
+  // ---- TIER 4: GRAVE ($250,000) ----
+  // Grey (9, $25,000-$100,000)
+  { id: "g_g1", tier: "grave", rarity: "grey", name: "Gilded Coffin Nail", short: "COFFIN NAIL", val: 25000, icon: "nail" },
+  { id: "g_g2", tier: "grave", rarity: "grey", name: "Chipped Marble Chip", short: "MARBLE CHIP", val: 35000, icon: "chip_crack" },
+  { id: "g_g3", tier: "grave", rarity: "grey", name: "Heavy Vault Chain", short: "VAULT CHAIN", val: 45000, icon: "chain" },
+  { id: "g_g4", tier: "grave", rarity: "grey", name: "Crypt Skeleton Key", short: "CRYPT KEY", val: 55000, icon: "key" },
+  { id: "g_g5", tier: "grave", rarity: "grey", name: "Silver Skull Chalice", short: "SKULL CUP", val: 65000, icon: "skullcup" },
+  { id: "g_g6", tier: "grave", rarity: "grey", name: "Vintage VIP Ledger", short: "VIP LEDGER", val: 75000, icon: "ledger" },
+  { id: "g_g7", tier: "grave", rarity: "grey", name: "Mint Gold Sovereign", short: "SOVEREIGN", val: 80000, icon: "coin" },
+  { id: "g_g8", tier: "grave", rarity: "grey", name: "Engraved Platinum Bar", short: "PLAT BAR", val: 90000, icon: "bar" },
+  { id: "g_g9", tier: "grave", rarity: "grey", name: "Raw Diamond Cluster", short: "RAW DIAMOND", val: 100000, icon: "gem" },
+  // Blue (6, $150,000-$300,000)
+  { id: "g_b1", tier: "grave", rarity: "blue", name: "Antique Doubloon", short: "DOUBLOON", val: 150000, icon: "coin" },
+  { id: "g_b2", tier: "grave", rarity: "blue", name: "Jeweled Talisman", short: "TALISMAN", val: 180000, icon: "talisman" },
+  { id: "g_b3", tier: "grave", rarity: "blue", name: "Faberge Silver Cup", short: "FABERGE CUP", val: 210000, icon: "goblet" },
+  { id: "g_b4", tier: "grave", rarity: "blue", name: "Grave Odds Reserve Chip", short: "RESERVE CHP", val: 240000, icon: "chip" },
+  { id: "g_b5", tier: "grave", rarity: "blue", name: "Celestial Chronometer", short: "CELST COMP", val: 270000, icon: "compass" },
+  { id: "g_b6", tier: "grave", rarity: "blue", name: "Carved Diamond Die", short: "DIAMOND DIE", val: 300000, icon: "dice" },
+  // Purple (6, $500,000-$1,500,000)
+  { id: "g_p1", tier: "grave", rarity: "purple", name: "Grand Complication Watch", short: "GRAND WATCH", val: 500000, icon: "watch", buff: { type: "energy", val: 20, label: "+20 MAX E" } },
+  { id: "g_p2", tier: "grave", rarity: "purple", name: "Black Diamond Drops", short: "BLK DIAMOND", val: 700000, icon: "gem", buff: { type: "happiness", val: 5, label: "+5 DAY HAP" } },
+  { id: "g_p3", tier: "grave", rarity: "purple", name: "Imperial Orrery Compass", short: "IMP COMPASS", val: 900000, icon: "astrolabe", buff: { type: "discount", val: 0.08, label: "8% SHOP OFF" } },
+  { id: "g_p4", tier: "grave", rarity: "purple", name: "Crown Jewel Cufflinks", short: "CRWN CUFFLK", val: 1100000, icon: "cufflink", buff: { type: "payout", val: 0.035, label: "+3.5% PAY" } },
+  { id: "g_p5", tier: "grave", rarity: "purple", name: "Pigeon-Blood Brooch", short: "PIGEON RUBY", val: 1300000, icon: "brooch", buff: { type: "luck", val: 0.010, label: "+1.0% LUCK" } },
+  { id: "g_p6", tier: "grave", rarity: "purple", name: "Royal Kashmir Sapphire", short: "KASHMIR RNG", val: 1500000, icon: "ring", buff: { type: "energy", val: 25, label: "+25 MAX E" } },
+  // Red (3, $2,500,000)
+  { id: "g_r1", tier: "grave", rarity: "red", name: "Phantom Gold Dice", short: "PHNTM DICE", val: 2500000, icon: "dice_pair", buff: { type: "luck", val: 0.013, label: "+1.3% LUCK" } },
+  { id: "g_r2", tier: "grave", rarity: "red", name: "Mythic Diamond Horseshoe", short: "MYTH HRSHOE", val: 2500000, icon: "shoe", buff: { type: "payout", val: 0.045, label: "+4.5% PAY" } },
+  { id: "g_r3", tier: "grave", rarity: "red", name: "Void-Forged Meteorite", short: "VOID METEOR", val: 2500000, icon: "meteor", buff: { type: "discount", val: 0.10, label: "10% OFF" } },
+  // Gold (3, $5,000,000 cap)
+  { id: "g_o1", tier: "grave", rarity: "gold", name: "Heart of House Ruby", short: "HRT OF HSE", val: 5000000, icon: "heart", buff: { type: "happiness", val: 6, label: "+6 DAY HAP" } },
+  { id: "g_o2", tier: "grave", rarity: "gold", name: "Solid Gold Coffin", short: "GOLD COFFIN", val: 5000000, icon: "coffin", buff: { type: "payout", val: 0.05, label: "+5% WIN PAY" } },
+  { id: "g_o3", tier: "grave", rarity: "gold", name: "Billy Championship Ring", short: "BILLY RING", val: 5000000, icon: "crownring", buff: { type: "luck", val: 0.015, label: "+1.5% LUCK" } }
+];
+
+const MYSTERY_ITEM_MAP = {};
+const MYSTERY_POOLS = {};
+for (const it of MYSTERY_ITEMS) {
+  it.keepable = !(MYSTERY_RARITIES[it.rarity] && MYSTERY_RARITIES[it.rarity].autoSell);
+  MYSTERY_ITEM_MAP[it.id] = it;
+  if (!MYSTERY_POOLS[it.tier]) MYSTERY_POOLS[it.tier] = {};
+  if (!MYSTERY_POOLS[it.tier][it.rarity]) MYSTERY_POOLS[it.tier][it.rarity] = [];
+  MYSTERY_POOLS[it.tier][it.rarity].push(it);
+}
+
+function getMysteryItem(id) {
+  return id ? (MYSTERY_ITEM_MAP[id] || null) : null;
+}
+
+function getEquippedTrinket() {
+  if (!state || !state.equippedTrinket) return null;
+  if (!state.trinkets || !(state.trinkets[state.equippedTrinket] > 0)) return null;
+  return getMysteryItem(state.equippedTrinket);
+}
+
+function getTrinketBuffValue(buffType) {
+  const it = getEquippedTrinket();
+  if (!it || !it.buff || it.buff.type !== buffType) return 0;
+  return it.buff.val || 0;
+}
+
+function addTrinketToCollection(id) {
+  const it = getMysteryItem(id);
+  if (!it) return false;
+  const rar = MYSTERY_RARITIES[it.rarity];
+  if (!rar || rar.autoSell) return false;
+  if (!state.trinkets || typeof state.trinkets !== "object") state.trinkets = {};
+  state.trinkets[id] = (state.trinkets[id] || 0) + 1;
+  return true;
+}
+
+function removeTrinketFromCollection(id, autoUnequip) {
+  if (!state.trinkets || !(state.trinkets[id] > 0)) return false;
+  state.trinkets[id] -= 1;
+  if (state.trinkets[id] <= 0) {
+    delete state.trinkets[id];
+  }
+  if (autoUnequip && state.equippedTrinket === id) {
+    // Always auto-unequip when pawning/selling an equipped trinket
+    state.equippedTrinket = null;
+  } else if (state.equippedTrinket === id && !(state.trinkets[id] > 0)) {
+    state.equippedTrinket = null;
+  }
+  return true;
+}
+
+function equipTrinket(id) {
+  const it = getMysteryItem(id);
+  if (!it || !state.trinkets || !(state.trinkets[id] > 0)) return false;
+  const rar = MYSTERY_RARITIES[it.rarity];
+  if (!rar || rar.autoSell) return false;
+  state.equippedTrinket = id;
+  saveGame();
+  return true;
+}
+
+function unequipTrinket() {
+  state.equippedTrinket = null;
+  saveGame();
+}
+
+function getOwnedTrinketsSorted() {
+  if (!state.trinkets || typeof state.trinkets !== "object") return [];
+  const out = [];
+  for (const id of Object.keys(state.trinkets)) {
+    const cnt = state.trinkets[id];
+    const it = getMysteryItem(id);
+    if (it && cnt > 0 && MYSTERY_RARITIES[it.rarity] && !MYSTERY_RARITIES[it.rarity].autoSell) {
+      out.push({ item: it, count: cnt });
+    }
+  }
+  out.sort((a, b) => {
+    const ra = MYSTERY_RARITIES[a.item.rarity].rank;
+    const rb = MYSTERY_RARITIES[b.item.rarity].rank;
+    if (rb !== ra) return rb - ra;
+    if (b.item.val !== a.item.val) return b.item.val - a.item.val;
+    return a.item.name.localeCompare(b.item.name);
+  });
+  return out;
+}
+
+function rollMysteryRarity(rng) {
+  const r = typeof rng === "function" ? rng() : Math.random();
+  let acc = 0;
+  for (const key of MYSTERY_RARITY_ORDER) {
+    acc += MYSTERY_RARITIES[key].chance;
+    if (r < acc) return key;
+  }
+  return "grey";
+}
+
+function rollMysteryCase(tierId, rng) {
+  const rarity = rollMysteryRarity(rng);
+  const pool = MYSTERY_POOLS[tierId] && MYSTERY_POOLS[tierId][rarity];
+  if (!pool || pool.length === 0) return MYSTERY_ITEMS[0];
+  const u = typeof rng === "function" ? rng() : Math.random();
+  const idx = Math.min(pool.length - 1, Math.floor(u * pool.length));
+  return pool[idx];
+}
+
+// Mystery Cases scene state
+const mc = {
+  phase: "browse", // "browse" | "confirm" | "spin" | "result"
+  cursor: 0,       // 0..3 tier index
+  confirmCur: 1,   // 0 = NO, 1 = YES
+  resCursor: 0,    // Purple/Red/Gold: 0=KEEP, 1=EQUIP, 2=SELL NOW | Grey/Blue: 0=OPEN AGAIN, 1=CASES
+  msg: "",
+  msgTimer: 0,
+  tierIdx: 0,
+  winItem: null,
+  strip: [],
+  winIdx: 36,
+  cardW: 36,
+  cardGap: 3,
+  spinElapsed: 0,
+  spinDur: 3.9,
+  startX: 0,
+  targetX: 0,
+  curX: 0,
+  lastTickCard: -1,
+  settled: false,
+  autoSold: false,
+  flashTimer: 0,
+  pendingPassOut: false
+};
+
+function openMysteryCases() {
+  mc.phase = "browse";
+  mc.msg = "";
+  mc.msgTimer = 0;
+  mc.pendingPassOut = false;
+  mc.winItem = null;
+  mc.settled = false;
+  scene = "mysteryCases";
+}
+
+function closeMysteryCases() {
+  if (mc.pendingPassOut) {
+    mc.pendingPassOut = false;
+    triggerPassOut();
+    return;
+  }
+  scene = "overworld";
+  openPawnShop(true);
+}
+
+function startMysterySpin(ti) {
+  const tier = MYSTERY_TIERS[ti];
+  if (!tier) return false;
+  if (state.cash < tier.price) {
+    sfx("bump");
+    mc.msg = "NEED " + fmtMoney(tier.price);
+    mc.msgTimer = 1.6;
+    mc.phase = "browse";
+    return false;
+  }
+  if (!hasEnergy(1)) {
+    sfx("bump");
+    mc.msg = "NEED 1 ENERGY! SLEEP";
+    mc.msgTimer = 1.8;
+    mc.phase = "browse";
+    return false;
+  }
+
+  // Deduct cash & 1 energy (defer pass-out until result screen closes)
+  state.cash -= tier.price;
+  const eCost = getEnergyCost(1);
+  state.energy = Math.max(0, state.energy - eCost);
+  if (state.energy < 0.01) state.energy = 0;
+  if (state.energy <= 25 && state.energy > 0 && !state.tiredWarned) state.tiredWarned = true;
+  mc.pendingPassOut = (state.energy === 0);
+
+  // Roll winner fairly first (rarity then uniform in pool; respects single-use admin override if set)
+  let winner;
+  if (state && state.adminForcedCaseRarity && MYSTERY_RARITIES[state.adminForcedCaseRarity]) {
+    const forcedRar = state.adminForcedCaseRarity;
+    state.adminForcedCaseRarity = null; // Consumes on one open
+    const pool = MYSTERY_POOLS[tier.id] && MYSTERY_POOLS[tier.id][forcedRar];
+    winner = (pool && pool.length > 0) ? pool[Math.floor(Math.random() * pool.length)] : rollMysteryCase(tier.id);
+  } else {
+    winner = rollMysteryCase(tier.id);
+  }
+  const totalCards = 44;
+  const winIdx = 36;
+  const strip = new Array(totalCards);
+  for (let i = 0; i < totalCards; i++) {
+    strip[i] = i === winIdx ? winner : rollMysteryCase(tier.id);
+  }
+
+  // Visual near-miss spice around winIdx (never alters winner or true drop odds)
+  const winRank = MYSTERY_RARITIES[winner.rarity].rank;
+  let edgeBias = (Math.random() - 0.5) * 14;
+  if (winRank <= 2 && Math.random() < 0.52) {
+    const teaseRarity = Math.random() < 0.16 ? "gold" : (Math.random() < 0.42 ? "red" : "purple");
+    const teasePool = MYSTERY_POOLS[tier.id][teaseRarity];
+    if (teasePool && teasePool.length > 0) {
+      const teaseItem = teasePool[Math.floor(Math.random() * teasePool.length)];
+      const before = Math.random() < 0.55;
+      strip[before ? (winIdx - 1) : (winIdx + 1)] = teaseItem;
+      edgeBias = before ? -(8 + Math.random() * 5) : (8 + Math.random() * 5);
+    }
+  } else if (winRank === 3 && Math.random() < 0.35) {
+    const teaseRarity = Math.random() < 0.35 ? "gold" : "red";
+    const teasePool = MYSTERY_POOLS[tier.id][teaseRarity];
+    if (teasePool && teasePool.length > 0) {
+      const teaseItem = teasePool[Math.floor(Math.random() * teasePool.length)];
+      const before = Math.random() < 0.5;
+      strip[before ? (winIdx - 1) : (winIdx + 1)] = teaseItem;
+      edgeBias = before ? -(7 + Math.random() * 4) : (7 + Math.random() * 4);
+    }
+  }
+
+  const pitch = mc.cardW + mc.cardGap;
+  mc.tierIdx = ti;
+  mc.winItem = winner;
+  mc.strip = strip;
+  mc.winIdx = winIdx;
+  mc.spinElapsed = 0;
+  mc.spinDur = 3.9;
+  mc.startX = 2 * pitch;
+  mc.targetX = winIdx * pitch + mc.cardW / 2 + edgeBias;
+  mc.curX = mc.startX;
+  mc.lastTickCard = Math.floor(mc.startX / pitch);
+  mc.settled = false;
+  mc.autoSold = false;
+  mc.flashTimer = 0;
+  mc.resCursor = 0;
+  mc.phase = "spin";
+  sfx("select");
+  saveGame();
+  return true;
+}
+
+function settleMysteryDrop() {
+  if (mc.settled || !mc.winItem) return;
+  mc.settled = true;
+  mc.curX = mc.targetX;
+  mc.spinElapsed = mc.spinDur;
+  const it = mc.winItem;
+  const rar = MYSTERY_RARITIES[it.rarity];
+  if (rar.autoSell) {
+    // Grey & Blue auto-sell as scrap immediately, never added to inventory
+    mc.autoSold = true;
+    state.cash += it.val;
+    if (state.cash > state.stats.peakCash) state.stats.peakCash = state.cash;
+    sfx("cash");
+  } else {
+    // Purple, Red, Gold added to trinkets immediately (lossless if closed mid-result)
+    mc.autoSold = false;
+    addTrinketToCollection(it.id);
+    if (it.rarity === "gold" || it.rarity === "red") {
+      sfx("jackpot");
+      mc.flashTimer = 0.65;
+      triggerFlash(rar.border, 0.25);
+    } else {
+      sfx("win");
+      mc.flashTimer = 0.35;
+    }
+  }
+  mc.resCursor = 0;
+  mc.phase = "result";
+  saveGame();
+}
+
+function finishMysteryResult(action) {
+  const it = mc.winItem;
+  if (!it) { mc.phase = "browse"; return; }
+  if (mc.autoSold) {
+    if (action === "again") {
+      if (mc.pendingPassOut) {
+        mc.pendingPassOut = false;
+        triggerPassOut();
+        return;
+      }
+      const tier = MYSTERY_TIERS[mc.tierIdx];
+      if (state.cash >= tier.price && hasEnergy(1)) {
+        mc.confirmCur = 1;
+        mc.phase = "confirm";
+        sfx("select");
+        return;
+      }
+      sfx("bump");
+      mc.msg = state.cash < tier.price ? ("NEED " + fmtMoney(tier.price)) : "NEED 1 ENERGY!";
+      mc.msgTimer = 1.6;
+    }
+    if (mc.pendingPassOut) {
+      mc.pendingPassOut = false;
+      triggerPassOut();
+      return;
+    }
+    mc.phase = "browse";
+    return;
+  }
+
+  // Purple / Red / Gold
+  if (action === "sell") {
+    if (removeTrinketFromCollection(it.id, false)) {
+      state.cash += it.val;
+      if (state.cash > state.stats.peakCash) state.stats.peakCash = state.cash;
+      sfx("cash");
+      saveGame();
+      mc.msg = "SOLD +" + fmtCompact(it.val);
+      mc.msgTimer = 1.5;
+    }
+  } else if (action === "equip") {
+    equipTrinket(it.id);
+    sfx("select");
+    mc.msg = "EQUIPPED " + it.short;
+    mc.msgTimer = 1.5;
+  } else {
+    sfx("cursor");
+    mc.msg = "KEPT IN ITEMS";
+    mc.msgTimer = 1.3;
+  }
+
+  if (mc.pendingPassOut) {
+    mc.pendingPassOut = false;
+    triggerPassOut();
+    return;
+  }
+  mc.phase = "browse";
+}
+
+function updateMysteryCases(dt) {
+  if (mc.msgTimer > 0) {
+    mc.msgTimer = Math.max(0, mc.msgTimer - dt);
+    if (mc.msgTimer === 0) mc.msg = "";
+  }
+  if (mc.flashTimer > 0) mc.flashTimer = Math.max(0, mc.flashTimer - dt);
+
+  if (mc.phase === "browse") {
+    if (just.up) { mc.cursor = (mc.cursor + 3) % 4; sfx("cursor"); }
+    if (just.down) { mc.cursor = (mc.cursor + 1) % 4; sfx("cursor"); }
+    if (just.b) { sfx("back"); closeMysteryCases(); return; }
+    if (just.a) {
+      const tier = MYSTERY_TIERS[mc.cursor];
+      if (state.cash < tier.price) {
+        sfx("bump");
+        mc.msg = "NEED " + fmtMoney(tier.price);
+        mc.msgTimer = 1.6;
+        return;
+      }
+      if (!hasEnergy(1)) {
+        sfx("bump");
+        mc.msg = "NEED 1 ENERGY! SLEEP";
+        mc.msgTimer = 1.8;
+        return;
+      }
+      mc.tierIdx = mc.cursor;
+      mc.confirmCur = 1;
+      mc.phase = "confirm";
+      sfx("select");
+    }
+    return;
+  }
+
+  if (mc.phase === "confirm") {
+    if (just.left || just.right || just.up || just.down) {
+      mc.confirmCur = mc.confirmCur === 1 ? 0 : 1;
+      sfx("cursor");
+    }
+    if (just.b) { sfx("back"); mc.phase = "browse"; return; }
+    if (just.a) {
+      if (mc.confirmCur === 1) startMysterySpin(mc.tierIdx);
+      else { sfx("back"); mc.phase = "browse"; }
+    }
+    return;
+  }
+
+  if (mc.phase === "spin") {
+    // Allow instant skip anytime during spin
+    if (just.a || just.b) {
+      settleMysteryDrop();
+      return;
+    }
+    mc.spinElapsed += dt;
+    const t = clamp(mc.spinElapsed / mc.spinDur, 0, 1);
+    const ease = 1 - Math.pow(1 - t, 3.6);
+    mc.curX = mc.startX + (mc.targetX - mc.startX) * ease;
+    const pitch = mc.cardW + mc.cardGap;
+    const curCard = Math.floor(mc.curX / pitch);
+    if (curCard !== mc.lastTickCard) {
+      mc.lastTickCard = curCard;
+      sfx("cursor");
+    }
+    if (t >= 1) {
+      settleMysteryDrop();
+    }
+    return;
+  }
+
+  if (mc.phase === "result") {
+    if (mc.autoSold) {
+      if (just.left || just.right) { mc.resCursor = mc.resCursor === 0 ? 1 : 0; sfx("cursor"); }
+      if (just.b) { finishMysteryResult("done"); return; }
+      if (just.a) { finishMysteryResult(mc.resCursor === 0 ? "again" : "done"); return; }
+    } else {
+      if (just.left) { mc.resCursor = (mc.resCursor + 2) % 3; sfx("cursor"); }
+      if (just.right) { mc.resCursor = (mc.resCursor + 1) % 3; sfx("cursor"); }
+      if (just.b) { finishMysteryResult("keep"); return; }
+      if (just.a) {
+        const actions = ["keep", "equip", "sell"];
+        finishMysteryResult(actions[mc.resCursor] || "keep");
+        return;
+      }
+    }
+  }
+}
+
+function mysteryCasesHandlePointer(gx, gy) {
+  if (mc.phase === "browse") {
+    // Header BACK button
+    if (gy >= 3 && gy <= 18 && gx >= 118) {
+      sfx("back");
+      closeMysteryCases();
+      return true;
+    }
+    // 4 tier rows (y = 22..118, each 23px tall)
+    if (gy >= 22 && gy < 118 && gx >= 4 && gx <= W - 4) {
+      const idx = Math.floor((gy - 22) / 24);
+      if (idx >= 0 && idx < 4) {
+        if (mc.cursor === idx) {
+          const tier = MYSTERY_TIERS[idx];
+          if (state.cash < tier.price) {
+            sfx("bump"); mc.msg = "NEED " + fmtMoney(tier.price); mc.msgTimer = 1.6;
+          } else if (!hasEnergy(1)) {
+            sfx("bump"); mc.msg = "NEED 1 ENERGY! SLEEP"; mc.msgTimer = 1.8;
+          } else {
+            mc.tierIdx = idx; mc.confirmCur = 1; mc.phase = "confirm"; sfx("select");
+          }
+        } else {
+          mc.cursor = idx;
+          sfx("cursor");
+        }
+        return true;
+      }
+    }
+    // Bottom OPEN button
+    if (gy >= 120 && gy <= 141 && gx >= 82) {
+      const tier = MYSTERY_TIERS[mc.cursor];
+      if (state.cash < tier.price) {
+        sfx("bump"); mc.msg = "NEED " + fmtMoney(tier.price); mc.msgTimer = 1.6;
+      } else if (!hasEnergy(1)) {
+        sfx("bump"); mc.msg = "NEED 1 ENERGY! SLEEP"; mc.msgTimer = 1.8;
+      } else {
+        mc.tierIdx = mc.cursor; mc.confirmCur = 1; mc.phase = "confirm"; sfx("select");
+      }
+      return true;
+    }
+    return false;
+  }
+
+  if (mc.phase === "confirm") {
+    if (gy >= 74 && gy <= 96) {
+      if (gx >= 18 && gx < 80) { sfx("back"); mc.phase = "browse"; return true; }
+      if (gx >= 80 && gx <= 142) { startMysterySpin(mc.tierIdx); return true; }
+    }
+    return false;
+  }
+
+  if (mc.phase === "spin") {
+    settleMysteryDrop();
+    return true;
+  }
+
+  if (mc.phase === "result") {
+    if (gy >= 114 && gy <= 140) {
+      if (mc.autoSold) {
+        if (gx < W / 2) finishMysteryResult("again");
+        else finishMysteryResult("done");
+        return true;
+      } else {
+        if (gx < 54) finishMysteryResult("keep");
+        else if (gx < 106) finishMysteryResult("equip");
+        else finishMysteryResult("sell");
+        return true;
+      }
+    }
+    return false;
+  }
+  return false;
+}
+
+// Crisp 18x18 GBC pixel-art trinket sprite library (every row is 18 chars)
+// Key: '.' transparent, '#' dark outline, '1'/'2'/'3'/'4' main material dark->spec,
+//      'a'/'b'/'c' accent/gem dark->bright, 'w' ivory/white, 'd' deep cavity/pip
+const MYSTERY_SPRITES = {
+  spoon: [
+    "..................","........####......",".......#3432#.....","......#343221#....","......#332211#....",
+    "......#22211#.....",".......#211#......","........##2#......",".........#21#.....","........#321#.....",
+    ".......#321#......","......#321#.......",".....#321#........","....#321#.........","...#321#..........",
+    "...#21#...........","....##............",".................."
+  ],
+  fork: [
+    "..................",".....#.#.#.#......",".....#3#3#3#......",".....#3#3#3#......",".....#23232#......",
+    ".....#22221#......","......#221#.......",".......#21#.......","........#21#......",".......#321#......",
+    "......#321#.......",".....#321#........","....#321#.........","...#321#..........","...#21#...........",
+    "....##............","..................",".................."
+  ],
+  chip: [
+    "..................",".....########.....","...##22wwww22##...","..#2222wwww2221#..","..#ww11####11ww#..",".#2ww1#bbbb#1ww1#.",
+    ".#221#b3432b#121#.",".#221#b3cc2b#121#.",".#221#b2cc1b#121#.",".#221#b2111b#121#.",".#2ww1#bbbb#1ww1#.",
+    "..#ww11####11ww#..","..#2111wwww1111#..","...##11wwww11##...",".....########.....","..................","..................",".................."
+  ],
+  chip_crack: [
+    "..................",".....########.....","...##22ww#w22##...","..#2222w#ww2221#..","..#ww11##d#11ww#..",".#2ww1#b#bb#1ww1#.",
+    ".#221#b3#32b#121#.",".#221#b3c#2b#121#.",".#221#b2c#1b#121#.",".#221#b2#11b#121#.",".#2ww1#b#bb#1ww1#.",
+    "..#ww11#d##11ww#..","..#211#wwww1111#..","...##1#wwww11##...",".....####.####....","..................","..................",".................."
+  ],
+  plaque: [
+    "..................","..................","..##############..",".#34333333333332#.","#3422bbbbbbbb221#.","#32b34cccccc32b1#.",
+    "#32b3c222222c1b1#.","#32b3c243332c1b1#.","#32b3c232221c1b1#.","#32b3c222221c1b1#.","#32b3c211111c1b1#.","#32b2bbbbbbbb1b1#.",
+    "#2122bbbbbbbb111#.",".#21111111111111#.","..##############..","..................","..................",".................."
+  ],
+  chain: [
+    "..................","..........#####...",".........#34321#..","........#32###21#.","........#21#.#21#.",".......####..#21#.",
+    "......#3432##21#..",".....#32##3211#...",".....#21#.####....","....####.#21#.....","...#3432##21#.....","..#32##3211#......",
+    "..#21#.#21#.......","..#21###21#.......","...#22211#........","....#####.........","..................",".................."
+  ],
+  key: [
+    "..................","..######..........",".#343322#.........","#342##221#........","#32#..#21#........","#32#..#21########.",
+    "#32#..#2133333321#","#32####2122222221#",".#222221#####21#2#","..######....#21#2#","............#21#.#","............#11#.#",
+    ".............##...","..................","..................","..................","..................",".................."
+  ],
+  nail: [
+    "..................","..........######..",".........#343321#.","........#3432221#.",".........#22211#..","........#3321##...",
+    ".......#3321#.....","......#3321#......",".....#3221#.......","....#3221#........","...#3211#.........","..#3211#..........",
+    "..#211#...........",".#211#............",".#11#.............","..##..............","..................",".................."
+  ],
+  clip: [
+    "..................","..................",".....########.....","....#34333332#....","...#342222221#....","...#32#bbbb#1#....",
+    "...#32#bccc#1#....","...#32#bbbb#1#....","...#32#aaaa#1#....","...#322222221#....","...#221111111#....","...#21#....#1#....",
+    "...#21######1#....","....#2111111#.....",".....#######......","..................","..................",".................."
+  ],
+  mug: [
+    "..................","..................","...##########.....","..#3433333321#....","..#3222222221###..","..#3422222221#21#.",
+    "..#3422222221##21#","..#3422222221#.#1#","..#3422222221#.#1#","..#3422222221##21#","..#3322222221#21#.","..#3322222221###..",
+    "..#2222222211#....","..#2111111111#....","...##########.....","..................","..................",".................."
+  ],
+  flask: [
+    "..................",".......####.......","......#3421#......",".......#21#.......",".....###21###.....","...##34333221##...",
+    "..#343222222211#..","..#3422bbbb2211#..","..#3322b33b2211#..","..#3322b22b2211#..","..#3222bbbb2211#..","..#222222222111#..",
+    "..#221111111111#..","...##11111111##...",".....########.....","..................","..................",".................."
+  ],
+  thimble: [
+    "..................","......######......",".....#343321#.....","....#34232221#....","....#32323211#....","...#3423232211#...",
+    "...#3232323211#...","...#3423232211#...","...#3232323211#...","..#342323232211#..","..#323232323211#..","..#333333333211#..",
+    ".#34333333332211#.",".#22222222222111#.","..##############..","..................","..................",".................."
+  ],
+  goblet: [
+    "..................","...############...","..#343333333321#..","..#3422bbbb2211#..","..#3322b4cb2211#..","...#322bbbb221#...",
+    "....#32222221#....",".....#222211#.....","......##21##......",".......#31#.......",".......#31#.......",".......#21#.......",
+    "......#3221#......","....##332211##....","...#3433222111#...","...############...","..................",".................."
+  ],
+  skullcup: [
+    "..................","...############...","..#343333333321#..","..#3322wwww2211#..","..#332wwwww2211#..","...#22wdwdw221#...",
+    "....#22www221#....",".....#2w#w21#.....","......##21##......",".......#31#.......",".......#31#.......",".......#21#.......",
+    "......#3221#......","....##332211##....","...#3433222111#...","...############...","..................",".................."
+  ],
+  ticket: [
+    "..................","..................","..................",".################.","#34333333333#2221#","#3422bbbb222.2221#",
+    ".#322bwwb222#221#.","#3422bbbb222.2221#","#33222222222#2211#",".#322aaaa222.211#.","#33222222222#2111#","#22111111111.1111#",
+    ".################.","..................","..................","..................","..................",".................."
+  ],
+  cards: [
+    "..................","..#########.......",".#wwwwwwwww#......","#wbbwwwwwww####...","#wbbwwwwwww#www#..","#wwwwbwwwww#wwww#.",
+    "#wwwbbbwwww#wwaa#.","#wwbbbbbwww#waaa#.","#wwwbbbwwww#wwaa#.","#wwwwbwwwww#wwww#.","#wwwwwwwbbw#wwww#.","#wwwwwwwbbw#wwww#.",
+    ".#wwwwwwwww#wwww#.","..#########wwaa#..","......#wwwwwwww#..",".......########...","..................",".................."
+  ],
+  bond: [
+    "..................",".....#########....","....#wwwwwwwww#...","...#ww33333332w#..","...#ww21111112w#..","....#wwwwwwwww#...",
+    "....#ww111111w#...","....#wwwwbwww#....","....#wwwbcbww#....","....#wwwbbbww#....","....#wwab1baw#....","....#wwawwwaw#....",
+    "...#wwwwwwwwww#...","..#ww333333332w#..","..#ww211111112w#..","...###########....","..................",".................."
+  ],
+  ledger: [
+    "..................","...###########....","..#12222222222#...",".#123333333332w#..",".#12322bbb2222w#..",".#1232bccc2222w#..",
+    ".#12322bbb2222w#..",".#123222222222w#..",".#12322222223bw#..",".#12322222223bw#..",".#123222222222w#..",".#123222222222w#..",
+    ".#122222222222w#..",".#111111111111w#..","..############....",".....#bb#.........","......##..........",".................."
+  ],
+  coin: [
+    "..................",".....########.....","...##34333322##...","..#343222222211#..",".#3422########11#.",".#332#34333321#1#.",
+    ".#332#3224c221#1#.",".#332#324ccc21#1#.",".#332#3224c221#1#.",".#332#32222221#1#.",".#322#22111111#1#.",
+    ".#2211########11#.","..#211111111111#..","...##11111111##...",".....########.....","..................","..................",".................."
+  ],
+  button: [
+    "..................",".....########.....","...##34333322##...","..#343222222211#..",".#34222222222211#.",".#33222222222211#.",
+    ".#3322#d#22#d#11#.",".#3322#d#22#d#11#.",".#33222222222211#.",".#3322#d#22#d#11#.",".#3222#d#22#d#11#.",
+    ".#22222222222111#.","..#211111111111#..","...##11111111##...",".....########.....","..................","..................",".................."
+  ],
+  seal: [
+    "..................",".....##.##.##.....","...##34333322##...","..#343222222211#..",".#342#34333221#1#.",".#332#324cc221#1#.",
+    ".#332#32ccc221#1#.",".#332#322b2221#1#.",".#221#22111111#1#.","..#211111111111#..","...###111111###...","....#ab#..#ba#....",
+    "...#aab#..#baa#...","...#aab#..#baa#...","..#aa#......#aa#..","..###........###..","..................",".................."
+  ],
+  clover: [
+    "..................",".....########.....","...##34333322##...","..#3422bbbb2211#..",".#3422b4cccb2211#.",".#332b4cbbccb211#.",
+    ".#332bccbbccb211#.",".#3322bbbbbb2211#.",".#332b4cbbccb211#.",".#322bccabccb211#.",".#3222baaaab2211#.",
+    ".#222222ba222111#.","..#21111ba11111#..","...##11111111##...",".....########.....","..................","..................",".................."
+  ],
+  gem: [
+    "..................",".....########.....","....#34433322#....","...#3443322221#...","..#344332222111#..",".#34433333322111#.",
+    ".#34444433322111#.",".#23333322221111#.","..#233322221111#..","...#2332221111#...","....#22221111#....",".....#221111#.....",
+    "......#2111#......",".......#21#.......","........##........","..................","..................",".................."
+  ],
+  pearl: [
+    "..................","........###.......",".......#a#b#......","........#b#.......",".......#cbc#......","......##343##.....",
+    ".....#3444332#....","....#344433322#...","....#344333221#...","....#333332221#...","....#333222211#...","....#222222111#...",
+    ".....#2221111#....","......##111##.....","........###.......","..................","..................",".................."
+  ],
+  cufflink: [
+    "..................","....##########....","...#3433333321#...","..#342bbbbbb211#..","..#32b4cccccb11#..","..#32b4c333cb11#..",
+    "..#32bccccccb11#..","..#32baaaaaab11#..","..#222bbbbbb111#..","...#2111111111#...","....####21####....",".......#31#.......",
+    "......##21##......","....##332211##....","....#22111111#....",".....########.....","..................",".................."
+  ],
+  rabbitfoot: [
+    "..................","........###.......",".......#b#c#......","........#b#.......","......#######.....",".....#c33332b#....",
+    ".....#b22221a#....",".....#w34332w#....","....#w3433221w#...","....#w3332221w#...","....#w3322211w#...","...#w332222111#...",
+    "...#w222221111#...","...#222221111#....","....#2211111#.....",".....#######......","..................",".................."
+  ],
+  talisman: [
+    "..................",".......####.......","......#3##2#......",".......####.......","......#3421#......",".....#343221#.....",
+    "....#342bb221#....","...#342b4cb221#...","..#3422b4cb2211#..","..#3322bbbb2211#..","...#3222aa2221#...","....#32222221#....",
+    ".....#222211#.....","......#2211#......",".......#21#.......","........##........","..................",".................."
+  ],
+  compass: [
+    "..................",".......####.......","......#3##2#......",".....########.....","...##34333322##...","..#342#dddd#211#..",
+    ".#342#ddbbdd#211#.",".#332#ddbcdd#211#.",".#332#ddw4dd#211#.",".#332#ddwwdd#211#.",".#322#ddwwdd#211#.",
+    ".#221#dddddd#111#.","..#211######111#..","...##11111111##...",".....########.....","..................","..................",".................."
+  ],
+  sextant: [
+    "..................","........###.......",".......#341#......","......#34221#.....",".....#34#3#21#....","....#34#.#3#21#...",
+    "...#34#...#3#21#..","..#34#....#3#21#..","..#32#....#2#21#..",".#3433####333321#.","#342222222222221#.","#211#34333321#11#.",
+    ".###.#222211#.###.","......######......","..................","..................","..................",".................."
+  ],
+  astrolabe: [
+    "..................",".......####.......","......#3##2#......",".....########.....","...##34333322##...","..#34#222222#21#..",
+    ".#34#2#34c2#2#11#.",".#33#2#3cc2#2#11#.",".#33#2#34c2#2#11#.",".#33#2#2222#2#11#.",".#32#22222222#11#.",
+    ".#221#221111#111#.","..#211######111#..","...##11111111##...",".....########.....","..................","..................",".................."
+  ],
+  dice: [
+    "..................","..................","...############...","..#344444444432#..","..#343333333321#..","..#343bb3333321#..",
+    "..#343bb3333321#..","..#343333333321#..","..#34333bb33321#..","..#34333bb33321#..","..#343333333321#..","..#34333333bb21#..",
+    "..#33333333bb21#..","..#222222222211#..","...############...","..................","..................",".................."
+  ],
+  dice_pair: [
+    "..................","..#########.......",".#344444432#......",".#34b333b21#......",".#343333321#......",".#3433b3321#......",
+    ".#343333321#####..",".#34b333#3444432#.",".#222222#34b3b21#.","..######34333321#.",".......#3433b321#.",".......#34333321#.",
+    ".......#34b33b21#.",".......#33333321#.",".......#22222211#.","........########..","..................",".................."
+  ],
+  watch: [
+    "..................",".......####.......","......#3##2#......",".......#32#.......","....##########....","...#3433333321#...",
+    "..#342#wwww#211#..","..#332#wwdw#211#..","..#332#wwdw#211#..","..#332#wwdd#211#..","..#332#wwww#211#..","..#322#wwww#211#..",
+    "..#221######111#..","...#2111111111#...","....##########....","..................","..................",".................."
+  ],
+  monocle: [
+    "..................","....#########.....","...#343333321#....","..#34#4ccbb#21#...","..#33#4ccbb#21#...","..#33#ccbbb#21###.",
+    "..#33#cbbba#21#32#","..#33#bbbaa#21#.#2","..#32#bbaaa#21#.#2","...#21#####11#..#1","....#########...#1","...............#2#",
+    "...............#1#","..............#2#.","..............#1#.","...............#..","..................",".................."
+  ],
+  brooch: [
+    "..................",".....########.....","...##34333322##...","..#342#bbbb#211#..",".#342#b4cccb#211#.",".#332#b4cccb#211#.",
+    ".#332#bccccb#211#.",".#332#bccccb#211#.",".#332#bbbbbb#211#.",".#322#baaaab#211#.",".#2211#bbbb#1111#.",
+    "..#2111####1111#..","...##11111111##...",".....########.....","..................","..................","..................",".................."
+  ],
+  locket: [
+    "..................",".......####.......","......#3##2#......","......#3421#......","....##########....","...#3433333321#...",
+    "..#3422bbbb2211#..","..#332b4cccb211#..","..#332bccccb211#..","..#3322bbbb2211#..","..#32222aa22211#..","...#3222222211#...",
+    "....#22222211#....",".....#222111#.....","......######......","..................","..................",".................."
+  ],
+  pin: [
+    "..................","..........######..",".........#34cc21#.","........#34cccb1#.","........#3ccccb1#.","........#2bbbbb1#.",
+    ".........#2aaa1#..","........#32###....",".......#321#......","......#321#.......",".....#321#........","....#321#.........",
+    "...#321#..........","..#321#...........","..#21#............","...##.............","..................",".................."
+  ],
+  ring: [
+    "..................","......######......",".....#4ccccb#.....","....#4ccccccb#....",".....#bccccb#.....","....##343322##....",
+    "...#3432222211#...","..#3422####2211#..","..#332#....#211#..","..#332#....#211#..","..#332#....#211#..","..#322#....#211#..",
+    "..#2211####1111#..","...#2111111111#...","....##########....","..................","..................",".................."
+  ],
+  crownring: [
+    "..................","....#...##...#....","...#3#.#34#.#3#...","...#34#3443#32#...","...#343b4cb321#...","...#332bbbb221#...",
+    "..##3433333322##..","..#3422####2211#..","..#332#....#211#..","..#332#....#211#..","..#332#....#211#..","..#322#....#211#..",
+    "..#2211####1111#..","...#2111111111#...","....##########....","..................","..................",".................."
+  ],
+  shoe: [
+    "..................",".....########.....","...##34333322##...","..#343222222211#..","..#3422####2211#..",".#342#......#211#.",
+    ".#332#......#211#.",".#33d#......#d11#.",".#332#......#211#.",".#33d#......#d11#.",".#322#......#211#.",
+    ".#32d#......#d11#.",".#222#......#211#.","..#21#......#11#..","..####......####..","..................","..................",".................."
+  ],
+  meteor: [
+    "..................",".......#####......",".....##22211##....","....#22b4c2111#...","...#22bccc2211#...","..#222bb2221111#..",
+    ".#22112222bb1111#.",".#211bb22b4cb111#.",".#21b4cb2bbbb111#.","..#1bbb22211111#..","..#11222222111#...",
+    "...#1122b2211#....","....##11bb1##.....","......#####.......","...c..........c...","..................","..................",".................."
+  ],
+  heart: [
+    "..................","...####....####...","..#3433#..#3322#..",".#34bb33##33bb21#.",".#3b4ccbbbbccbb1#.",".#3b4cccccccccbb#.",
+    ".#3bccccccccccbb#.",".#3bccccccccccba#.","..#2bccccccccba#..","...#2bccccccba#...","....#2bccccba#....",".....#2bccba#.....",
+    "......#2bba#......",".......#2a#.......","........##........","..................","..................",".................."
+  ],
+  lighter: [
+    "..................","........##........",".......#cc#.......","......#cb4c#......","......#bbcc#......",".......#bb#.......",
+    "....#########.....","...#343333321#....","...#34#ddd#21#....","...#33#####21#....","...#343333321#....","...#342222221#....",
+    "...#332222221#....","...#332222221#....","...#222222211#....","...#211111111#....","....#########.....",".................."
+  ],
+  box: [
+    "..................","..................","..................","..##############..",".#34333333333321#.","#342222222222221#.",
+    "#332222222222221#.","#332222343222221#.","#221111#bb#11111#.","#332222#cc#22221#.","#332222####22221#.","#322222222222221#.",
+    "#222222222222211#.",".#21111111111111#.","..##############..","..................","..................",".................."
+  ],
+  bar: [
+    "..................","..................","..................","......########....",".....#34444432#...","....#3443333321#..",
+    "...#34333333321#..","..#3433333333211#.",".#34222222222211#.","#342222222222211#.","#221111111111111#.","#211111111111111#.",
+    ".###############..","..................","..................","..................","..................",".................."
+  ],
+  coffin: [
+    "..................","......######......",".....#343321#.....","....#34322221#....","...#34224c2211#...","...#33244cc211#...",
+    "...#33224c2211#...","...#33224c2211#...","....#3224c221#....","....#32222221#....","....#32222221#....",".....#222211#.....",
+    ".....#222211#.....",".....#211111#.....","......######......","..................","..................",".................."
+  ]
+};
+
+function getMysteryItemPalette(it) {
+  const n = (it && it.name ? it.name : "").toLowerCase();
+  const id = it && it.id ? it.id : "";
+  // Default silver metal + ruby accent
+  let p1 = "#5c6478", p2 = "#9aa4b8", p3 = "#d4dce8", p4 = "#ffffff";
+  let a = "#7c1824", b = "#d83044", c = "#ff808c";
+
+  // Material base selection
+  if (n.includes("gold") || n.includes("gilded") || n.includes("24k") || n.includes("bullion") || n.includes("sovereign") || n.includes("doubloon") || n.includes("billy") || n.includes("penthouse") || n.includes("crown") || n.includes("imperial") || n.includes("grand")) {
+    p1 = "#8c5c08"; p2 = "#d89c14"; p3 = "#ffd840"; p4 = "#fff8b8";
+  } else if (n.includes("brass") || n.includes("bronze") || n.includes("antique") || n.includes("amber") || n.includes("slot token") || n.includes("fake")) {
+    p1 = "#6e4c1a"; p2 = "#b48232"; p3 = "#e0b458"; p4 = "#f8e4a0";
+  } else if (n.includes("copper") || n.includes("rusty")) {
+    p1 = "#6a2e18"; p2 = "#b45830"; p3 = "#e08450"; p4 = "#f8c098";
+  } else if (n.includes("wood")) {
+    p1 = "#523218"; p2 = "#885830"; p3 = "#b8824c"; p4 = "#dcb07c";
+  } else if (n.includes("platinum") || n.includes("diamond") || n.includes("quartz")) {
+    p1 = "#6882a0"; p2 = "#a8c4e0"; p3 = "#dceeff"; p4 = "#ffffff";
+  } else if (n.includes("obsidian") || n.includes("onyx") || n.includes("void") || n.includes("cursed")) {
+    p1 = "#1c1c28"; p2 = "#383a50"; p3 = "#646888"; p4 = "#b4b8d8";
+  } else if (n.includes("ivory") || n.includes("bone") || n.includes("marble") || n.includes("mug") || n.includes("pearl")) {
+    p1 = "#8c8474"; p2 = "#ccc4b0"; p3 = "#eee8d8"; p4 = "#ffffff";
+  } else if (n.includes("bloodstone")) {
+    p1 = "#4a1018"; p2 = "#881c28"; p3 = "#c83848"; p4 = "#ff8890";
+  } else if (n.includes("iron") || n.includes("lead") || n.includes("pewter") || n.includes("tin") || n.includes("meteor")) {
+    p1 = "#3c4250"; p2 = "#687286"; p3 = "#9aa6bc"; p4 = "#d8e0ec";
+  } else if (n.includes("rabbit")) {
+    p1 = "#785a40"; p2 = "#b89474"; p3 = "#e4ccb0"; p4 = "#fff4e4";
+  } else if (n.includes("ledger")) {
+    p1 = "#4c141c"; p2 = "#842230"; p3 = "#b83848"; p4 = "#e89098";
+  } else if (n.includes("ticket") || n.includes("bond")) {
+    p1 = "#8c7a58"; p2 = "#ccb88e"; p3 = "#ece0be"; p4 = "#fff8e8";
+  }
+
+  // Accent / gemstone / pip / flame selection
+  if (n.includes("sapphire") || n.includes("kashmir") || n.includes("high-limit") || n.includes("faberge") || n.includes("celestial") || n.includes("talisman") || n.includes("monocle") || n.includes("lunar")) {
+    a = "#143488"; b = "#2c74f0"; c = "#8cd0ff";
+  } else if (n.includes("emerald") || n.includes("clover") || n.includes("old casino") || n.includes("money clip")) {
+    a = "#12582c"; b = "#24b054"; c = "#84f8a8";
+  } else if (n.includes("ruby") || n.includes("heart") || n.includes("garnet") || n.includes("crimson") || n.includes("pigeon") || n.includes("blood") || n.includes("cursed") || n.includes("bond")) {
+    a = "#7c101c"; b = "#e02438"; c = "#ff8490";
+  } else if (n.includes("amber") || n.includes("lighter") || n.includes("zippo") || n.includes("meteorite chunk")) {
+    a = "#b03408"; b = "#f88018"; c = "#ffe868";
+  } else if (n.includes("void") || n.includes("reserve") || n.includes("black pearl") || n.includes("black diamond")) {
+    a = "#461878"; b = "#9444e8"; c = "#dcb0ff";
+  } else if (n.includes("diamond") || n.includes("starlight") || n.includes("pave")) {
+    a = "#3c88b8"; b = "#84d8ff"; c = "#ffffff";
+  } else if (n.includes("gold") || n.includes("coffin") || n.includes("astrolabe") || n.includes("obsidian") || n.includes("snuff") || n.includes("ledger") || n.includes("dealer")) {
+    a = "#8c5c08"; b = "#f0b820"; c = "#fff078";
+  } else if (n.includes("plastic")) {
+    p1 = "#387878"; p2 = "#64b8b8"; p3 = "#9ce8e8"; p4 = "#e0ffff";
+    a = "#285858"; b = "#48a0a0"; c = "#90e0e0";
+  } else if (n.includes("ivory") || n.includes("bone")) {
+    a = "#181a24"; b = "#2c3040"; c = "#505870";
+  }
+
+  // Specific iconic overrides for maximum distinction
+  if (id === "d_g2") { p1 = "#782028"; p2 = "#c43844"; p3 = "#ea6870"; p4 = "#ffd8dc"; } // Cracked Chip (faded red)
+  if (id === "d_b4") { p1 = "#16542c"; p2 = "#28904c"; p3 = "#54c878"; p4 = "#c4ffd4"; } // Old Casino Chip (classic green)
+  if (id === "s_b1") { p1 = "#4e5c78"; p2 = "#92a4c0"; p3 = "#d4e0f4"; p4 = "#ffffff"; a = "#183468"; b = "#2c5ca8"; c = "#70a8f0"; } // Sterling Silver Chip
+  if (id === "v_g3") { p1 = "#181a24"; p2 = "#323648"; p3 = "#5c647e"; p4 = "#b0b8cc"; } // Cracked Onyx Chip
+  if (id === "g_b4") { p1 = "#42186e"; p2 = "#7e38c4"; p3 = "#ba78ff"; p4 = "#f0dcff"; a = "#8c5c08"; b = "#f0b820"; c = "#fff078"; } // Grave Odds Reserve Chip
+  if (id === "s_p2") { p1 = "#262238"; p2 = "#4c446e"; p3 = "#8c80b4"; p4 = "#e4dcff"; } // Black Pearl Stud
+  if (id === "v_p2") { p1 = "#9a7e48"; p2 = "#d8bc78"; p3 = "#f4e4b4"; p4 = "#fffcf0"; } // South Sea Pearl Drop
+  if (id === "g_p2") { p1 = "#181a26"; p2 = "#383e58"; p3 = "#707ca4"; p4 = "#e8f0ff"; } // Black Diamond Drops
+  if (id === "g_r1") { a = "#145488"; b = "#38b0ff"; c = "#d0f4ff"; } // Phantom Gold Dice (gold with glowing cyan pips)
+  if (id === "d_r2" || id === "v_r2" || id === "g_r2") { a = "#202430"; b = "#444c60"; c = "#ffffff"; }
+
+  return {
+    "#": "#0b0e18",
+    "1": p1, "2": p2, "3": p3, "4": p4,
+    "a": a,  "b": b,  "c": c,
+    "w": "#f6f4ec", "d": "#1a1e2c"
+  };
+}
+
+function drawMysterySprite(it, cx, cy) {
+  const icon = (it && it.icon) ? it.icon : "gem";
+  const grid = MYSTERY_SPRITES[icon] || MYSTERY_SPRITES.gem;
+  const pal = getMysteryItemPalette(it);
+  const rows = grid.length;
+  const cols = grid[0].length;
+  const ox = Math.round(cx - cols / 2);
+  const oy = Math.round(cy - rows / 2);
+  for (let y = 0; y < rows; y++) {
+    const row = grid[y];
+    let x = 0;
+    while (x < cols) {
+      const ch = row[x];
+      if (ch === ".") { x++; continue; }
+      let run = 1;
+      while (x + run < cols && row[x + run] === ch) run++;
+      const fill = pal[ch];
+      if (fill) {
+        ctx.fillStyle = fill;
+        ctx.fillRect(ox + x, oy + y, run, 1);
+      }
+      x += run;
+    }
+  }
+}
+
+function drawMysteryRarityCard(sx, sy, cw, ch, it, animPhase) {
+  const rar = MYSTERY_RARITIES[it.rarity] || MYSTERY_RARITIES.grey;
+  const noFlash = getEffectiveReduceFlash();
+  const pulse = noFlash ? 0.5 : (0.5 + 0.5 * Math.sin(globalTime * 6 + animPhase));
+
+  // Base card fill
+  ctx.fillStyle = rar.bg;
+  ctx.fillRect(sx, sy, cw, ch);
+
+  // Inner recessed display well
+  ctx.fillStyle = rar.well;
+  ctx.fillRect(sx + 3, sy + 7, cw - 6, ch - 14);
+
+  // Stronger glow & prestige treatment for Purple / Red / Gold
+  if (it.rarity === "purple" || it.rarity === "red" || it.rarity === "gold") {
+    // Glowing inner aura behind the sprite
+    ctx.fillStyle = rar.glow;
+    ctx.fillRect(sx + 5, sy + 11, cw - 10, ch - 22);
+    ctx.fillStyle = pulse > 0.45 ? rar.glowHi : rar.border;
+    ctx.globalAlpha = it.rarity === "gold" ? 0.34 : (it.rarity === "red" ? 0.28 : 0.22);
+    ctx.fillRect(sx + 6, sy + 13, cw - 12, ch - 26);
+    ctx.globalAlpha = 1;
+
+    // Thick top & bottom prestige bands with bright specular rim
+    ctx.fillStyle = rar.border;
+    ctx.fillRect(sx, sy, cw, 6);
+    ctx.fillRect(sx, sy + ch - 6, cw, 6);
+    ctx.fillStyle = rar.hi;
+    ctx.fillRect(sx + 1, sy + 1, cw - 2, 2);
+    ctx.fillRect(sx + 1, sy + ch - 3, cw - 2, 2);
+
+    // Strong double-pixel rarity border
+    ctx.strokeStyle = rar.border;
+    ctx.lineWidth = 2;
+    ctx.strokeRect(sx + 1, sy + 1, cw - 2, ch - 2);
+    ctx.lineWidth = 1;
+    ctx.strokeStyle = (it.rarity === "gold" && pulse > 0.6) ? "#ffffff" : rar.hi;
+    ctx.strokeRect(sx + 2.5, sy + 6.5, cw - 5, ch - 13);
+
+    // Corner glint pixels for high-rarity pop
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(sx + 3, sy + 7, 2, 1);
+    ctx.fillRect(sx + cw - 5, sy + ch - 8, 2, 1);
+    if (it.rarity === "red" || it.rarity === "gold") {
+      ctx.fillStyle = rar.hi;
+      const sp = noFlash ? 0 : Math.floor((globalTime * 5 + animPhase) % 4);
+      const spX = sp % 2 === 0 ? sx + 5 : sx + cw - 7;
+      const spY = sp < 2 ? sy + 10 : sy + ch - 12;
+      ctx.fillRect(spX, spY, 2, 1);
+      ctx.fillRect(spX + 1, spY - 1, 1, 3);
+    }
+  } else if (it.rarity === "blue") {
+    ctx.fillStyle = rar.border;
+    ctx.fillRect(sx, sy, cw, 5);
+    ctx.fillRect(sx, sy + ch - 5, cw, 5);
+    ctx.fillStyle = rar.hi;
+    ctx.fillRect(sx + 1, sy + 1, cw - 2, 1);
+    ctx.fillRect(sx + 1, sy + ch - 2, cw - 2, 1);
+    ctx.strokeStyle = rar.border;
+    ctx.strokeRect(sx + 0.5, sy + 0.5, cw - 1, ch - 1);
+  } else {
+    // Grey: subdued slate trim
+    ctx.fillStyle = rar.border;
+    ctx.fillRect(sx, sy, cw, 4);
+    ctx.fillRect(sx, sy + ch - 4, cw, 4);
+    ctx.strokeStyle = rar.border;
+    ctx.strokeRect(sx + 0.5, sy + 0.5, cw - 1, ch - 1);
+  }
+
+  // Large centered crisp 18x18 GBC sprite — NO abbreviations, NO values, NO text on reel cards
+  drawMysterySprite(it, sx + cw / 2, sy + ch / 2);
+}
+
+function drawMysteryCases() {
+  ctx.fillStyle = "#121520";
+  ctx.fillRect(0, 0, W, H);
+
+  // Top HUD strip: Cash, Energy, Back/Title
+  ctx.fillStyle = "#1d2236";
+  ctx.fillRect(0, 0, W, 18);
+  ctx.fillStyle = "#3c4668";
+  ctx.fillRect(0, 18, W, 1);
+  drawText(fmtCompact(state.cash), 4, 5, "#78e890");
+  drawText("E:" + Math.ceil(state.energy) + "/" + getMaxEnergy(), 78, 5, state.energy <= 20 ? "#ff7070" : "#ffd868", "center");
+  drawText(mc.phase === "spin" ? "SKIP" : "B:EXIT", W - 4, 5, "#b8c0d8", "right");
+
+  if (mc.phase === "browse" || mc.phase === "confirm") {
+    // 4 Tier rows
+    for (let i = 0; i < MYSTERY_TIERS.length; i++) {
+      const t = MYSTERY_TIERS[i];
+      const ry = 22 + i * 24;
+      const sel = i === mc.cursor;
+      const afford = state.cash >= t.price;
+
+      ctx.fillStyle = sel ? "#28304a" : "#1a1f30";
+      ctx.fillRect(4, ry, W - 8, 22);
+      ctx.strokeStyle = sel ? t.hi : "#38405a";
+      ctx.lineWidth = 1;
+      ctx.strokeRect(4.5, ry + 0.5, W - 9, 21);
+
+      // Tier color badge
+      ctx.fillStyle = t.col;
+      ctx.fillRect(7, ry + 3, 6, 16);
+      ctx.fillStyle = t.hi;
+      ctx.fillRect(7, ry + 3, 6, 4);
+
+      if (sel) drawText("\u25B6", 15, ry + 4, t.hi);
+      drawText(t.name, sel ? 22 : 16, ry + 4, afford ? "#f4f6ff" : "#80889c");
+      drawText(fmtCompact(t.price), W - 8, ry + 4, afford ? "#78e890" : "#d85058", "right");
+      drawText(t.sub + "  -1E", 16, ry + 13, "#98a4c0");
+      drawText("GOLD 0.1%", W - 8, ry + 13, "#f8c828", "right");
+    }
+
+    // Footer bar: odds legend + OPEN button
+    ctx.fillStyle = "#1a1f30";
+    ctx.fillRect(4, 120, W - 8, 20);
+    ctx.strokeStyle = "#3c4668";
+    ctx.strokeRect(4.5, 120.5, W - 9, 19);
+    // Rarity pips (Grey, Blue, Purple, Red, Gold — NO pink)
+    const pips = ["grey", "blue", "purple", "red", "gold"];
+    for (let p = 0; p < pips.length; p++) {
+      ctx.fillStyle = MYSTERY_RARITIES[pips[p]].border;
+      ctx.fillRect(8 + p * 12, 125, 8, 4);
+    }
+    drawText("69/20/9/1.9/.1", 8, 131, "#9aa4be");
+
+    const selTier = MYSTERY_TIERS[mc.cursor];
+    const canBuy = state.cash >= selTier.price && hasEnergy(1);
+    ctx.fillStyle = canBuy ? "#1f7a44" : "#443038";
+    ctx.fillRect(92, 123, 60, 14);
+    drawText("A:OPEN", 122, 127, canBuy ? "#ffffff" : "#a08088", "center");
+
+    if (mc.msg) {
+      drawBox(16, 56, W - 32, 26, "#fff4d8");
+      drawText(mc.msg, W / 2, 66, "#982028", "center");
+    }
+
+    if (mc.phase === "confirm") {
+      const ct = MYSTERY_TIERS[mc.tierIdx];
+      drawBox(12, 40, W - 24, 62, "#f8f4e4");
+      drawText("OPEN " + ct.short + "?", W / 2, 47, "#141418", "center");
+      drawText("COST: " + fmtMoney(ct.price), W / 2, 57, "#187840", "center");
+      drawText("ENERGY: -1E", W / 2, 66, "#505060", "center");
+
+      // NO / YES buttons
+      ctx.fillStyle = mc.confirmCur === 0 ? "#882830" : "#d8d4c4";
+      ctx.fillRect(20, 78, 54, 16);
+      drawText("NO", 47, 83, mc.confirmCur === 0 ? "#ffffff" : "#404050", "center");
+
+      ctx.fillStyle = mc.confirmCur === 1 ? "#1f7a44" : "#d8d4c4";
+      ctx.fillRect(86, 78, 54, 16);
+      drawText("YES", 113, 83, mc.confirmCur === 1 ? "#ffffff" : "#404050", "center");
+    }
+    return;
+  }
+
+  if (mc.phase === "spin") {
+    const tier = MYSTERY_TIERS[mc.tierIdx];
+    drawText(tier.name, W / 2, 22, tier.hi, "center");
+
+    // Reel housing (tall clean showcase for large centered pixel sprites)
+    const reelY = 34;
+    const reelH = 68;
+    ctx.fillStyle = "#090b12";
+    ctx.fillRect(4, reelY, W - 8, reelH);
+    ctx.strokeStyle = tier.hi;
+    ctx.strokeRect(4.5, reelY + 0.5, W - 9, reelH - 1);
+
+    // Clip to reel window
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(6, reelY + 2, W - 12, reelH - 4);
+    ctx.clip();
+
+    const pitch = mc.cardW + mc.cardGap;
+    const firstIdx = Math.max(0, Math.floor((mc.curX - W / 2 - pitch) / pitch));
+    const lastIdx = Math.min(mc.strip.length - 1, Math.ceil((mc.curX + W / 2 + pitch) / pitch));
+    for (let i = firstIdx; i <= lastIdx; i++) {
+      const it = mc.strip[i];
+      const sx = Math.round(W / 2 + i * pitch - mc.curX);
+      const sy = reelY + 5;
+      const ch = reelH - 10;
+      drawMysteryRarityCard(sx, sy, mc.cardW, ch, it, i * 0.9);
+    }
+    ctx.restore();
+
+    // Center needle (gold triangle top & bottom + crisp center line)
+    ctx.fillStyle = "#ffe048";
+    ctx.fillRect(W / 2 - 4, reelY - 3, 8, 3);
+    ctx.fillRect(W / 2 - 2, reelY, 4, 3);
+    ctx.fillRect(W / 2 - 1, reelY + 2, 2, reelH - 4);
+    ctx.fillRect(W / 2 - 2, reelY + reelH - 3, 4, 3);
+    ctx.fillRect(W / 2 - 4, reelY + reelH, 8, 3);
+
+    // Skip prompt bar
+    ctx.fillStyle = "#1d2236";
+    ctx.fillRect(14, 113, W - 28, 20);
+    ctx.strokeStyle = "#4c587a";
+    ctx.strokeRect(14.5, 113.5, W - 29, 19);
+    drawText("A / B / TAP TO SKIP", W / 2, 120, "#dce4ff", "center");
+    return;
+  }
+
+  if (mc.phase === "result" && mc.winItem) {
+    const it = mc.winItem;
+    const rar = MYSTERY_RARITIES[it.rarity];
+    const noFlash = getEffectiveReduceFlash();
+    const pulse = noFlash ? false : (Math.sin(globalTime * 7) > 0);
+    const highRar = (it.rarity === "purple" || it.rarity === "red" || it.rarity === "gold");
+
+    // Outer rarity glow halo for Purple / Red / Gold
+    if (highRar) {
+      ctx.fillStyle = rar.glow;
+      ctx.fillRect(5, 20, W - 10, 92);
+    }
+
+    // Result card frame
+    ctx.fillStyle = rar.bg;
+    ctx.fillRect(8, 22, W - 16, 88);
+    ctx.strokeStyle = (it.rarity === "gold" && pulse) ? "#ffffff" : (highRar ? rar.border : rar.hi);
+    ctx.lineWidth = highRar ? 2 : 1;
+    ctx.strokeRect(9, 23, W - 18, 86);
+    ctx.lineWidth = 1;
+    if (highRar) {
+      ctx.strokeStyle = rar.hi;
+      ctx.strokeRect(10.5, 24.5, W - 21, 83);
+    }
+
+    // Rarity header banner (revealed ONLY after reel stops)
+    ctx.fillStyle = rar.border;
+    ctx.fillRect(10, 24, W - 20, 12);
+    if (highRar) {
+      ctx.fillStyle = rar.hi;
+      ctx.fillRect(10, 24, W - 20, 2);
+    }
+    drawText(rar.label + " DROP!", W / 2, 27, "#101218", "center");
+
+    // Enlarged pixel sprite pedestal with rarity aura
+    const pedX = W / 2 - 17;
+    const pedY = 39;
+    const pedW = 34;
+    const pedH = 26;
+    ctx.fillStyle = rar.well;
+    ctx.fillRect(pedX, pedY, pedW, pedH);
+    if (highRar) {
+      ctx.fillStyle = rar.glow;
+      ctx.globalAlpha = pulse ? 0.45 : 0.28;
+      ctx.fillRect(pedX + 2, pedY + 2, pedW - 4, pedH - 4);
+      ctx.globalAlpha = 1;
+    }
+    ctx.strokeStyle = highRar ? rar.hi : rar.border;
+    ctx.strokeRect(pedX + 0.5, pedY + 0.5, pedW - 1, pedH - 1);
+    drawMysterySprite(it, W / 2, pedY + pedH / 2);
+
+    // Animated corner sparkle glints around pedestal for Purple/Red/Gold
+    if (highRar) {
+      ctx.fillStyle = pulse ? "#ffffff" : rar.hi;
+      ctx.fillRect(pedX - 4, pedY + 3, 2, 1);
+      ctx.fillRect(pedX + pedW + 2, pedY + pedH - 5, 2, 1);
+      if (it.rarity === "red" || it.rarity === "gold") {
+        ctx.fillRect(pedX + pedW + 3, pedY + 4, 1, 3);
+        ctx.fillRect(pedX + pedW + 2, pedY + 5, 3, 1);
+        ctx.fillRect(pedX - 4, pedY + pedH - 6, 1, 3);
+        ctx.fillRect(pedX - 5, pedY + pedH - 5, 3, 1);
+      }
+    }
+
+    // Name, Value, Buff / Auto-sell status (revealed ONLY after reel stops)
+    drawText(it.name.toUpperCase().slice(0, 22), W / 2, 68, "#ffffff", "center");
+    drawText("VALUE: " + fmtMoney(it.val), W / 2, 78, "#ffe878", "center");
+
+    if (mc.autoSold) {
+      drawText("SCRAP AUTO-SOLD!", W / 2, 89, "#98ffb0", "center");
+      drawText("+" + fmtMoney(it.val) + " CASH", W / 2, 98, rar.txt, "center");
+
+      // Buttons: OPEN AGAIN | CASES
+      ctx.fillStyle = mc.resCursor === 0 ? "#1f7a44" : "#242c44";
+      ctx.fillRect(8, 116, 70, 22);
+      ctx.strokeStyle = mc.resCursor === 0 ? "#98ffb0" : "#4a5678";
+      ctx.strokeRect(8.5, 116.5, 69, 21);
+      drawText("OPEN AGAIN", 43, 124, "#ffffff", "center");
+
+      ctx.fillStyle = mc.resCursor === 1 ? "#364878" : "#242c44";
+      ctx.fillRect(82, 116, 70, 22);
+      ctx.strokeStyle = mc.resCursor === 1 ? "#a8c8ff" : "#4a5678";
+      ctx.strokeRect(82.5, 116.5, 69, 21);
+      drawText("CASES", 117, 124, "#ffffff", "center");
+    } else {
+      const cnt = (state.trinkets && state.trinkets[it.id]) || 1;
+      drawText("BUFF: " + (it.buff ? it.buff.label : "NONE"), W / 2, 89, "#a8f0ff", "center");
+      drawText(cnt > 1 ? ("STACKED x" + cnt + " IN ITEMS") : "ADDED TO COLLECTION", W / 2, 98, rar.txt, "center");
+
+      // 3 Buttons: KEEP | EQUIP | SELL NOW
+      const btns = [
+        { lbl: "KEEP",     x: 6,   w: 46, bg: "#285888", hi: "#90c8ff" },
+        { lbl: "EQUIP",    x: 56,  w: 48, bg: "#6830a8", hi: "#d8a0ff" },
+        { lbl: "SELL NOW", x: 108, w: 46, bg: "#1f7a44", hi: "#98ffb0" }
+      ];
+      for (let b = 0; b < btns.length; b++) {
+        const bt = btns[b];
+        const act = mc.resCursor === b;
+        ctx.fillStyle = act ? bt.bg : "#22283c";
+        ctx.fillRect(bt.x, 116, bt.w, 22);
+        ctx.strokeStyle = act ? bt.hi : "#485272";
+        ctx.strokeRect(bt.x + 0.5, 116.5, bt.w - 1, 21);
+        drawText(bt.lbl, bt.x + bt.w / 2, 124, act ? "#ffffff" : "#b0b8d0", "center");
+      }
+    }
   }
 }
 
@@ -20859,7 +23382,7 @@ function tick(ts) {
     }
   } else {
     // Real-time game clock: 1 real second = 1 game minute (paused in menus/cutscenes/dialogue)
-    const clockRuns = (scene === "overworld" && !dlgActive() && !choiceActive()) || (scene === "casinoGame" && cg && cg.phase === "play") || scene === "skiffArcade";
+    const clockRuns = (scene === "overworld" && !dlgActive() && !choiceActive()) || (scene === "casinoGame" && cg && cg.phase === "play") || scene === "skiffArcade" || scene === "mysteryCases";
     if (clockRuns) {
       state.minute += dt;
       if (state.dinerFullMinutes > 0) {
@@ -20939,6 +23462,7 @@ function tick(ts) {
     else if (scene === "computer") updateComputer();
     else if (scene === "workShift") updateWorkShift(dt);
     else if (scene === "scratcher") updateScratcher(dt);
+    else if (scene === "mysteryCases") updateMysteryCases(dt);
     else if (scene === "casinoGame") updateCasinoGame(dt);
     else if (scene === "ending") updateEnding();
   }
@@ -20978,6 +23502,7 @@ function tick(ts) {
   else if (scene === "computer") drawComputer();
   else if (scene === "workShift") drawWorkShift();
   else if (scene === "scratcher") drawScratcher();
+  else if (scene === "mysteryCases") drawMysteryCases();
   else if (scene === "casinoGame") drawCasinoGame();
   else if (scene === "ending") drawEnding();
   ctx.restore();
