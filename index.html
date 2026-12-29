@@ -1094,6 +1094,7 @@ function createDefaultState() {
     weatherTomorrow: "sunny",
     weatherPrev: "sunny",
     weatherTomorrowForced: false,
+    weatherForcedToday: false,
     weatherCounts: { storm: 0, snow: 0, lightningStrike: 0 },
     weatherPerfectDay: 0,
     lastSeenPatchVersion: null,
@@ -1528,6 +1529,7 @@ function saveGame() {
 function saveActiveGameIfPlaying() {
   if (!isValidSlot(activeSlot)) return false;
   if (scene === "title" || scene === "slotSelect") return false;
+  if (scene === "overworld" && typeof settlePlayerWalk === "function") settlePlayerWalk();
   return saveGame();
 }
 
@@ -1670,11 +1672,12 @@ function loadGame(slotNum) {
     state.weatherPrev = normalizeWeather(d.weatherPrev || "sunny");
     const wc = (d.weatherCounts && typeof d.weatherCounts === "object") ? d.weatherCounts : {};
     state.weatherCounts = {
-      storm: Math.max(0, Math.floor(Number(wc.storm) || 0)),
-      snow: Math.max(0, Math.floor(Number(wc.snow) || 0)),
+      storm: clamp(Math.floor(Number(wc.storm) || 0), 0, 2),
+      snow: clamp(Math.floor(Number(wc.snow) || 0), 0, 1),
       lightningStrike: Math.max(0, Math.floor(Number(wc.lightningStrike) || 0))
     };
     state.weatherTomorrowForced = !!d.weatherTomorrowForced;
+    state.weatherForcedToday = !!d.weatherForcedToday;
     state.weatherTomorrow = (typeof d.weatherTomorrow === "string" && WEATHER_TYPES.includes(normalizeWeather(d.weatherTomorrow)))
       ? normalizeWeather(d.weatherTomorrow)
       : rollNextWeather(state.day + 1, state.weather, state.weatherCounts);
@@ -1729,6 +1732,8 @@ function loadGame(slotNum) {
     activeApproach = null;
     clearNpcApproach();
     pendingCasinoEventFlag = false;
+    if (typeof doorExitGuard !== "undefined") doorExitGuard = null;
+    if (typeof moveAnim !== "undefined") { moveAnim.active = false; moveAnim.t = 0; }
     displayCash = state.cash;
     displayEnergy = state.energy;
     return true;
@@ -1886,7 +1891,10 @@ window.addEventListener("keyup", (e) => {
   } else if (k === "enter") { releaseBtn("start"); releaseBtn("a"); }
   else releaseBtn(k);
 });
-window.addEventListener("blur", clearInputs);
+window.addEventListener("blur", () => {
+  clearInputs();
+  saveActiveGameIfPlaying();
+});
 
 // Prevent iOS Safari / Android Chrome zoom, scroll, pull-to-refresh, double-tap zoom, and pinch gestures
 const shellEl = document.getElementById("shell");
@@ -2304,12 +2312,8 @@ canvas.addEventListener("pointerdown", (e) => {
   }
   if (scene === "title") {
     if (e.button === 0 && typeof handleTitlePointerHit === "function") {
-      const r = canvas.getBoundingClientRect();
-      if (r.width > 0 && r.height > 0) {
-        const gx = ((e.clientX - r.left) / r.width) * W;
-        const gy = ((e.clientY - r.top) / r.height) * H;
-        handleTitlePointerHit(gx, gy);
-      }
+      const pt = canvasPointFromClient(e.clientX, e.clientY);
+      if (pt.inside) handleTitlePointerHit(pt.gx, pt.gy);
     }
     return;
   }
@@ -3176,10 +3180,26 @@ function fadeOutAllMusicVoices(fadeSec, preserveSingleOutgoing) {
   activeMusicVoice = null;
 }
 
-function pauseMusicVoices(fadeSec) {
+function destroyAllMusicVoicesImmediate() {
+  const list = musicVoices.slice();
+  for (let i = 0; i < list.length; i++) {
+    const v = list[i];
+    try {
+      if (audioCtx && v && v.gain) {
+        v.gain.gain.cancelScheduledValues(audioCtx.currentTime);
+        v.gain.gain.setValueAtTime(0.0001, audioCtx.currentTime);
+      }
+    } catch (e) {}
+    destroyVoiceImmediate(v);
+  }
+  activeMusicVoice = null;
+}
+
+function pauseMusicVoices(fadeSec, immediate) {
   freezeMasterMusicClock();
   musicPendingKey = null;
-  fadeOutAllMusicVoices(fadeSec || 0.05, false);
+  if (immediate) destroyAllMusicVoicesImmediate();
+  else fadeOutAllMusicVoices(fadeSec || 0.05, false);
 }
 
 function updateActiveVoiceMood(voice, volScale, spookyFilter) {
@@ -3337,36 +3357,45 @@ function resumeMusicAfterSkiff() {
   }
 }
 
-function handleMusicVisibilityChange() {
-  if (document.hidden) {
-    musicTabHidden = true;
-    lastTs = 0;
-    saveActiveGameIfPlaying();
-    if (musicPreloadTimer) { clearTimeout(musicPreloadTimer); musicPreloadTimer = null; }
-    pauseMusicVoices(0.04);
-    if (ambGain) ambGain.gain.value = 0;
-    if (audioCtx && audioCtx.state === "running") {
-      audioCtx.suspend().catch(() => {});
-    }
-  } else {
-    musicTabHidden = false;
-    lastTs = 0;
-    if (audioUnlocked && audioCtx) {
-      audioCtx.resume().then(() => {
-        if (!musicTabHidden && !musicSkiffPaused && !state.settings.muted) {
-          syncMusicEngine(true);
-        }
-      }).catch(() => {});
-    }
-  }
-}
-document.addEventListener("visibilitychange", handleMusicVisibilityChange);
-window.addEventListener("pagehide", () => {
+function suspendForBackgroundHide() {
   musicTabHidden = true;
   lastTs = 0;
+  clearInputs();
   saveActiveGameIfPlaying();
-  pauseMusicVoices(0.03);
-  if (audioCtx && audioCtx.state === "running") audioCtx.suspend().catch(() => {});
+  if (musicPreloadTimer) { clearTimeout(musicPreloadTimer); musicPreloadTimer = null; }
+  pauseMusicVoices(0, true);
+  if (ambGain) ambGain.gain.value = 0;
+  if (audioCtx && audioCtx.state === "running") {
+    audioCtx.suspend().catch(() => {});
+  }
+}
+
+function resumeFromBackgroundShow() {
+  musicTabHidden = false;
+  lastTs = 0;
+  clearInputs();
+  if (audioUnlocked && audioCtx) {
+    audioCtx.resume().then(() => {
+      if (!musicTabHidden && !musicSkiffPaused && !state.settings.muted) {
+        syncMusicEngine(true);
+      }
+    }).catch(() => {});
+  }
+}
+
+function handleMusicVisibilityChange() {
+  if (document.hidden) suspendForBackgroundHide();
+  else resumeFromBackgroundShow();
+}
+document.addEventListener("visibilitychange", handleMusicVisibilityChange);
+document.addEventListener("freeze", () => {
+  suspendForBackgroundHide();
+});
+window.addEventListener("pagehide", () => {
+  suspendForBackgroundHide();
+});
+window.addEventListener("pageshow", (e) => {
+  if (e && e.persisted && !document.hidden) resumeFromBackgroundShow();
 });
 window.addEventListener("beforeunload", () => {
   saveActiveGameIfPlaying();
@@ -6062,7 +6091,7 @@ function restoreBillyRoamPositions() {
     const saved = state.billy.roamPos[n.map];
     const mp = MAPS[n.map];
     if (mp && saved && typeof saved.x === "number" && typeof saved.y === "number" && saved.x >= 1 && saved.y >= 1 && saved.x < mp.w - 1 && saved.y < mp.h - 1) {
-      if (!SOLID_TILES.has(getTileAt(n.map, saved.x, saved.y))) {
+      if (!isBlocked(n.map, saved.x, saved.y, true)) {
         n.x = saved.x;
         n.y = saved.y;
         n.dir = saved.dir || "down";
@@ -6143,7 +6172,9 @@ function facingTile() {
 const moveAnim = { active: false, t: 0, dur: 0.125, fx: 0, fy: 0, tx: 0, ty: 0, leg: 0 };
 function settlePlayerWalk() {
   if (!moveAnim.active) return;
-  if (moveAnim.t >= moveAnim.dur * 0.5) {
+  const curMap = MAPS[state.player.map];
+  const destIsWarp = !!(curMap && curMap.warps && curMap.warps[moveAnim.tx + "," + moveAnim.ty]);
+  if (moveAnim.t >= moveAnim.dur * 0.5 && !destIsWarp) {
     state.player.x = moveAnim.tx;
     state.player.y = moveAnim.ty;
   }
@@ -6858,10 +6889,13 @@ function warpTo(mapId, x, y, dir) {
     state.player.x = x; state.player.y = y;
     if (dir) state.player.dir = dir;
     moveAnim.active = false;
-    // Guard against immediate re-entry right after exiting a building onto its town doorstep
+    // Guard against immediate re-trigger right after exiting a building onto its town doorstep or entering an interior
     if (fromMap !== "town" && mapId === "town") {
-      doorExitGuard = { map: mapId, x, y, blockDir: "up" };
+      doorExitGuard = { map: mapId, x, y, blockDir: "up", graceLeft: 0.30, sawRelease: !held.up };
       if (swipeActiveDir === "up") setSwipeWalkDir(null);
+    } else if (fromMap === "town" && mapId !== "town") {
+      doorExitGuard = { map: mapId, x, y, blockDir: "down", graceLeft: 0.30, sawRelease: !held.down };
+      if (swipeActiveDir === "down") setSwipeWalkDir(null);
     } else {
       doorExitGuard = null;
     }
@@ -8016,6 +8050,7 @@ function applyDailyReset(isBackground, msgs) {
     if (nextW === "snow" && (state.day <= 7 || (state.weatherCounts.snow || 0) >= 1 || state.weatherPrev === "snow")) nextW = "fog";
   }
   state.weather = nextW;
+  state.weatherForcedToday = wasForced;
   // Only natural storm/snow days consume the per-run TS (max 2) and SN (max 1) counters; forced dev weather bypasses caps cleanly
   if (!wasForced) {
     if (state.weather === "storm") state.weatherCounts.storm = Math.min(2, (state.weatherCounts.storm || 0) + 1);
@@ -8124,6 +8159,7 @@ function advanceToNextDay(passedOut) {
       state.player.x = 2; state.player.y = 2; state.player.dir = "right";
     }
     moveAnim.active = false;
+    doorExitGuard = null;
     if (state.houseLost) msgs.unshift("Day " + state.day + " — Slept rough on the bench (50% E).");
     else if (res.sleptOnCouch) msgs.unshift("Day " + state.day + " — Slept on couch (80% E).");
     else msgs.unshift("Day " + state.day + " — 7:00 AM. Energy full!");
@@ -10413,7 +10449,7 @@ function drawMapScene(mapId, camOverrideX, camOverrideY, hidePlayer) {
       const lc = townLampTiles[li][0], lr = townLampTiles[li][1];
       if (lc < c0 - 1 || lc > c1 + 1 || lr < r0 - 1 || lr > r1 + 1) continue;
       actors.push({
-        y: lr * TILE + 0.5,
+        y: lr * TILE - 0.5,
         draw: () => hiResActors.push({
           customDraw: (g) => {
             const S = UI_SCALE;
@@ -10444,11 +10480,35 @@ function drawMapScene(mapId, camOverrideX, camOverrideY, hidePlayer) {
       });
     }
   }
-  // Y-sorted Gas Station corner pillars at (19,17) & (25,17) + tall pump hoods at (21,17) & (23,17) + canopy front fascia overhang:
-  // Player/NPC walking under canopy behind pumps (r=16) passes cleanly UNDER fascia & BEHIND pillars/pumps; front apron (r=18) passes IN FRONT
+  // Y-sorted Gas Station canopy overhang + corner pillars at (19,17) & (25,17) + tall pump hoods at (21,17) & (23,17):
+  // Split overhang fascia (y=260) from pillars/pumps (y=271.5) so actors at r=16 pass cleanly UNDER fascia & BEHIND pillars/pumps,
+  // while actors beside pillars/pumps at r=17 (y=272) or in front at r=18 (y=288) pass cleanly IN FRONT
   if (mapId === "town" && r1 >= 14 && r0 <= 18 && c1 >= 18 && c0 <= 26) {
     actors.push({
-      y: 17 * TILE + 0.5,
+      y: 16 * TILE + 4,
+      draw: () => hiResActors.push({
+        customDraw: (g) => {
+          const S = UI_SCALE;
+          // Canopy front fascia band (y=238..248, preserves snow cap at y=233..238) so actors & umbrellas at r=16 stay cleanly under the overhang
+          const canX = (19 * TILE - camX) * S;
+          const canW = 7 * TILE * S;
+          const fasY = (238 - camY) * S;
+          g.fillStyle = "#f4efe4"; g.fillRect(canX, fasY, canW, 8 * S);
+          g.fillStyle = "#d4cec4"; g.fillRect(canX, fasY, canW, S);
+          g.fillStyle = "#e6e0d4";
+          for (let fx = 8; fx < 7 * TILE - 2; fx += 8) g.fillRect(canX + fx * S, fasY + S, S, 7 * S);
+          g.fillStyle = "#b8b2a8"; g.fillRect(canX, fasY, S, 8 * S); g.fillRect(canX + canW - S, fasY, S, 8 * S);
+          const flX = (20 * TILE + 5 - camX) * S, flY = (240 - camY) * S;
+          g.fillStyle = "#d82828";
+          g.fillRect(flX, flY + 2 * S, 6 * S, 4 * S); g.fillRect(flX + S, flY + S, 4 * S, 2 * S); g.fillRect(flX + 2 * S, flY, 2 * S, 2 * S);
+          g.fillStyle = "#f8d850"; g.fillRect(flX + 2 * S, flY + 3 * S, 2 * S, 2 * S);
+          g.fillStyle = "#c82428"; g.fillRect(canX - S, (246 - camY) * S, canW + S, 2 * S);
+          g.fillStyle = "#ea4a44"; g.fillRect(canX - S, (246 - camY) * S, canW + S, S);
+        }
+      })
+    });
+    actors.push({
+      y: 17 * TILE - 0.5,
       draw: () => hiResActors.push({
         customDraw: (g) => {
           const S = UI_SCALE;
@@ -10467,21 +10527,6 @@ function drawMapScene(mapId, camOverrideX, camOverrideY, hidePlayer) {
             g.fillStyle = "#68707e"; g.fillRect(sx - 2 * S, sy + ph - 3 * S, 10 * S, 3 * S);
             g.fillStyle = "#c4c8d0"; g.fillRect(sx - 2 * S, sy + ph - 3 * S, 10 * S, S);
           }
-          // 1b. Canopy front fascia band (y=238..248, preserves snow cap at y=233..238) so actors & umbrellas at r=16 stay cleanly under the overhang
-          const canX = (19 * TILE - camX) * S;
-          const canW = 7 * TILE * S;
-          const fasY = (238 - camY) * S;
-          g.fillStyle = "#f4efe4"; g.fillRect(canX, fasY, canW, 8 * S);
-          g.fillStyle = "#d4cec4"; g.fillRect(canX, fasY, canW, S);
-          g.fillStyle = "#e6e0d4";
-          for (let fx = 8; fx < 7 * TILE - 2; fx += 8) g.fillRect(canX + fx * S, fasY + S, S, 7 * S);
-          g.fillStyle = "#b8b2a8"; g.fillRect(canX, fasY, S, 8 * S); g.fillRect(canX + canW - S, fasY, S, 8 * S);
-          const flX = (20 * TILE + 5 - camX) * S, flY = (240 - camY) * S;
-          g.fillStyle = "#d82828";
-          g.fillRect(flX, flY + 2 * S, 6 * S, 4 * S); g.fillRect(flX + S, flY + S, 4 * S, 2 * S); g.fillRect(flX + 2 * S, flY, 2 * S, 2 * S);
-          g.fillStyle = "#f8d850"; g.fillRect(flX + 2 * S, flY + 3 * S, 2 * S, 2 * S);
-          g.fillStyle = "#c82428"; g.fillRect(canX - S, (246 - camY) * S, canW + S, 2 * S);
-          g.fillStyle = "#ea4a44"; g.fillRect(canX - S, (246 - camY) * S, canW + S, S);
           // 2. Upper half of the 2 evenly spaced centered red fuel pumps at (21,17) & (23,17)
           for (let pci = 0; pci < GAS_PUMP_COLS.length; pci++) {
             const pc = GAS_PUMP_COLS[pci];
@@ -10805,9 +10850,9 @@ function drawOverworldHUD() {
   ctx.fillRect(0, 13, W, 1);
   drawText("D" + (state.day < 10 ? "0" : "") + state.day, 3, 4, "#f8d858");
   drawText(fmtTime(state.minute), 21, 4, "#d8e0f0");
-  // Crisp pixel snowflake HUD icon persists throughout the entire Snow day (disappears only when weather changes)
+  // Crisp pixel snowflake HUD icon persists throughout the entire Snow day (disappears only when weather changes; never overlaps time or cash)
   if (isSnowDay()) {
-    const sx = 53, sy = 3;
+    const sx = 51, sy = 3;
     ctx.fillStyle = "#78d0ff";
     ctx.fillRect(sx + 3, sy, 1, 7);
     ctx.fillRect(sx, sy + 3, 7, 1);
@@ -10822,7 +10867,7 @@ function drawOverworldHUD() {
     ctx.fillRect(sx + 3, sy + 3, 1, 1);
   }
   const cashCol = state.cash < 0 ? "#f85050" : "#80f0a0";
-  drawText(fmtCompact(displayCash), 96, 4, cashCol, "right");
+  drawText(fmtCompact(displayCash), 98, 4, cashCol, "right");
   // Energy bar + small label
   const maxE = getMaxEnergy();
   const frac = clamp(state.energy / maxE, 0, 1);
@@ -10912,12 +10957,17 @@ function handleTitlePointerHit(gx, gy) {
   const items = getTitleItems();
   normalizeTitleCursor(items);
   const L = getTitleMenuLayout(items);
-  if (gx < L.boxX + 2 || gx > L.boxX + L.boxW - 2) return false;
   for (let i = 0; i < items.length; i++) {
-    const rowTop = L.boxY + 4 + i * L.rowH;
-    const rowBot = rowTop + L.rowH;
-    if (gy >= rowTop && gy < rowBot) {
-      if (!items[i].enabled) return false;
+    const it = items[i];
+    const ry = L.boxY + 6 + i * L.rowH;
+    const labelW = it.label.length * 5 - 1;
+    const labelLeft = L.centerX - Math.floor(labelW / 2);
+    const rowLeft = labelLeft - L.cursorGap - 1;
+    const rowRight = labelLeft + labelW + 2;
+    const rowTop = ry - 1;
+    const rowBot = ry + 7;
+    if (gx >= rowLeft && gx <= rowRight && gy >= rowTop && gy <= rowBot) {
+      if (!it.enabled) return false;
       titleCursor = i;
       pulseBtn("a");
       return true;
@@ -11948,6 +11998,7 @@ const ADMIN_WEATHER_NAMES = {
 function setAdminTodayWeather(w) {
   const nw = normalizeWeather(w);
   state.weather = nw;
+  state.weatherForcedToday = true;
   if (nw !== "storm") {
     lightningStrikeAnim = null;
     lightningTimer = 0;
@@ -12012,6 +12063,7 @@ function updateAdminWeather(dt) {
       state.weatherTomorrow = "sunny";
       state.weatherPrev = "sunny";
       state.weatherTomorrowForced = false;
+      state.weatherForcedToday = false;
       state.weatherCounts = { storm: 0, snow: 0, lightningStrike: 0 };
       state.weatherPerfectDay = 0;
       lightningStrikeAnim = null;
@@ -12038,15 +12090,18 @@ function drawAdminWeather() {
   ctx.fillRect(10, 26, W - 20, 1);
 
   const wc = state.weatherCounts || { storm: 0, snow: 0, lightningStrike: 0 };
-  drawText("D" + state.day + " TS:" + (wc.storm || 0) + "/2 SN:" + (wc.snow || 0) + "/1 LT:" + (wc.lightningStrike || 0), 80, 29, "#a8b8d0", "center");
+  const natStorm = clamp(wc.storm || 0, 0, 2);
+  const natSnow = clamp(wc.snow || 0, 0, 1);
+  const modeTag = state.weatherForcedToday ? " DEV" : " NAT";
+  drawText("D" + state.day + " TS:" + natStorm + "/2 SN:" + natSnow + "/1" + modeTag, 80, 29, state.weatherForcedToday ? "#f8d868" : "#a8b8d0", "center");
 
   const curW = getWeather();
   const tmrwW = normalizeWeather(state.weatherTomorrow || "sunny");
   const curMeta = WEATHER_META[curW] || WEATHER_META.sunny;
   const tmrwMeta = WEATHER_META[tmrwW] || WEATHER_META.sunny;
   const rows = [
-    { label: "TODAY:<" + ADMIN_WEATHER_NAMES[curW] + ">", col: curMeta.tvCol },
-    { label: "TMRW: <" + ADMIN_WEATHER_NAMES[tmrwW] + ">", col: tmrwMeta.tvCol },
+    { label: "TODAY:<" + ADMIN_WEATHER_NAMES[curW] + ">" + (state.weatherForcedToday ? "*" : ""), col: curMeta.tvCol },
+    { label: "TMRW: <" + ADMIN_WEATHER_NAMES[tmrwW] + ">" + (state.weatherTomorrowForced ? "*" : ""), col: tmrwMeta.tvCol },
     { label: "THUNDERSTORM (TODAY)", col: "#d098ff" },
     { label: "SNOW (TODAY)", col: "#98e0ff" },
     { label: "STRIKE LIGHTNING", col: "#ffe868" },
@@ -19684,7 +19739,7 @@ function pickApproachGoals(mapId, px, py) {
   for (const [dx, dy] of dirs) {
     const gx = px + dx, gy = py + dy;
     if (gx < 0 || gy < 0 || gx >= m.w || gy >= m.h) continue;
-    if (SOLID_TILES.has(getTileAt(mapId, gx, gy))) continue;
+    if (isBlocked(mapId, gx, gy, true)) continue;
     if (m.warps && m.warps[gx + "," + gy]) warpFallback.push({ x: gx, y: gy });
     else nonWarp.push({ x: gx, y: gy });
   }
@@ -19722,7 +19777,7 @@ function findNpcPath(mapId, sx, sy, goals, ignoreNpcId, ignoreOtherNpcs) {
       const nk = nx + "," + ny;
       if (parent.has(nk)) continue;
       if (nx === px && ny === py) continue;
-      if (SOLID_TILES.has(getTileAt(mapId, nx, ny))) continue;
+      if (isBlocked(mapId, nx, ny, true)) continue;
       if (!ignoreOtherNpcs && isNpcAt(mapId, nx, ny, ignoreNpcId)) continue;
       parent.set(nk, ck);
       queue.push({ x: nx, y: ny });
@@ -20515,18 +20570,18 @@ function updateOverworld(dt) {
     moveAnim.active = false;
     state.player.x = moveAnim.tx;
     state.player.y = moveAnim.ty;
-    // Intercept heading for front door inside home before warping out
+    // Intercept heading for front door inside home (door D at 6,9) before warping out
     if (state.player.map === "home") {
-      const atDoor = state.player.y === 8 && (state.player.x === 4 || state.player.x === 5);
-      const approachingDoor = state.player.y === 7 && (state.player.x === 4 || state.player.x === 5) && moveAnim.fy < 7;
+      const atDoor = state.player.y === 8 && state.player.x === 6;
+      const approachingDoor = state.player.y === 7 && state.player.x === 6 && moveAnim.fy < 7;
       if ((atDoor || approachingDoor) && checkHomeDoorIntercept()) return;
     }
-    // Check step warp (require deliberate entry direction: north into town doors, south onto indoor exit mats)
+    // Check step warp (require deliberate exact vertical entry: north into town doors, south onto indoor exit mats)
     const key = state.player.x + "," + state.player.y;
     const w = MAPS[state.player.map].warps[key];
     if (w) {
-      const movedNorth = moveAnim.ty < moveAnim.fy;
-      const movedSouth = moveAnim.ty > moveAnim.fy;
+      const movedNorth = moveAnim.tx === moveAnim.fx && moveAnim.ty === moveAnim.fy - 1;
+      const movedSouth = moveAnim.tx === moveAnim.fx && moveAnim.ty === moveAnim.fy + 1;
       const dirOk = (state.player.map === "town") ? movedNorth : (w.dir === "down" ? movedSouth : true);
       if (dirOk) { warpTo(w.map, w.x, w.y, w.dir); return; }
     }
@@ -20574,10 +20629,16 @@ function updateOverworld(dt) {
   // Interact with A button
   if (just.a) { interact(); return; }
 
-  // Clear post-exit door guard as soon as player leaves the doorstep tile or releases the entry direction
+  // Clear post-exit door guard once player leaves the spawn tile, OR after both the post-fade grace timer AND release of blockDir
   if (doorExitGuard) {
-    if (state.player.map !== doorExitGuard.map || state.player.x !== doorExitGuard.x || state.player.y !== doorExitGuard.y || !held[doorExitGuard.blockDir]) {
+    if (state.player.map !== doorExitGuard.map || state.player.x !== doorExitGuard.x || state.player.y !== doorExitGuard.y) {
       doorExitGuard = null;
+    } else {
+      if (doorExitGuard.graceLeft > 0) doorExitGuard.graceLeft = Math.max(0, doorExitGuard.graceLeft - dt);
+      if (!held[doorExitGuard.blockDir]) doorExitGuard.sawRelease = true;
+      if (doorExitGuard.sawRelease && doorExitGuard.graceLeft <= 0) {
+        doorExitGuard = null;
+      }
     }
   }
 
@@ -20587,7 +20648,7 @@ function updateOverworld(dt) {
     state.player.dir = dir;
     let nx = state.player.x + (dir === "right" ? 1 : dir === "left" ? -1 : 0);
     let ny = state.player.y + (dir === "down" ? 1 : dir === "up" ? -1 : 0);
-    // Allow stepping directly onto door mats/warps only in their deliberate entry direction
+    // Allow stepping directly onto door mats/warps only in their deliberate vertical entry direction
     const m = MAPS[state.player.map];
     if (nx < 0 || ny < 0 || nx >= m.w || ny >= m.h) {
       const curWarp = m.warps && m.warps[state.player.x + "," + state.player.y];
@@ -20601,12 +20662,12 @@ function updateOverworld(dt) {
     const wk = nx + "," + ny;
     const targetWarp = m.warps && m.warps[wk];
     if (targetWarp) {
-      // Town building doors (including house front door) only enter on deliberate north step, never horizontal/south or immediate post-exit
+      const guarded = !!(doorExitGuard && doorExitGuard.map === state.player.map && state.player.x === doorExitGuard.x && state.player.y === doorExitGuard.y && dir === doorExitGuard.blockDir);
+      // Town building doors (house, gas, casino, pawn, loans, diner) only enter by stepping north from directly south; never horizontal/south or during exit guard
       if (state.player.map === "town") {
-        if (dir !== "up") return;
-        if (doorExitGuard && doorExitGuard.map === "town" && state.player.x === doorExitGuard.x && state.player.y === doorExitGuard.y && dir === doorExitGuard.blockDir) return;
-      } else if (targetWarp.dir === "down" && dir !== "down") {
-        return;
+        if (dir !== "up" || state.player.x !== nx || state.player.y !== ny + 1 || guarded) return;
+      } else if (targetWarp.dir === "down") {
+        if (dir !== "down" || state.player.x !== nx || state.player.y !== ny - 1 || guarded) return;
       }
     } else if (isBlocked(state.player.map, nx, ny, false)) {
       if (just[dir]) sfx("bump");
@@ -20631,7 +20692,7 @@ function tick(ts) {
   if (!lastTs) lastTs = ts;
   const rawDt = (ts - lastTs) / 1000;
   lastTs = ts;
-  const dt = Math.min(Math.max(0, rawDt), 0.05);
+  const dt = (rawDt <= 0 || rawDt > 0.5) ? 0 : Math.min(rawDt, 0.05);
   globalTime += dt;
 
   // Hold timers (reuse constant DIRS_4 — zero per-frame array allocation)
